@@ -1,0 +1,20 @@
+# Global configuration for dflagentic project
+# This file centralizes settings for models, OpenFOAM, and tools
+
+model:
+  provider: deepseek  # Model provider (e.g., deepseek, openai)
+  name: deepseek-chat  # Model name (e.g., deepseek-chat, gpt-4)
+
+openfoam:
+  bins:  # List of OpenFOAM bin directories
+    - /opt/openfoam7/bin
+    - /opt/openfoam7/platforms/linux64GccDPInt32Opt/bin
+  bashrc_path: /opt/openfoam7/etc/bashrc  # Path to OpenFOAM bashrc
+
+deepflame:
+  bins:  # List of DeepFlame bin directories
+    - /home/xk/Software/1_Deepflame/dfv1.3_0102/deepflame-dev/platforms/linux64GccDPInt32Opt/bin
+  bashrc_path: /home/xk/Software/1_Deepflame/dfv1.3_0102/deepflame-dev/bashrc  # Path to DeepFlame bashrc
+
+tools:
+  timeout: 120000  # Default timeout in milliseconds for tools
