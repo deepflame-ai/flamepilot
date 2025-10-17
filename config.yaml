@@ -18,3 +18,11 @@ deepflame:
 
 tools:
   timeout: 120000  # Default timeout in milliseconds for tools
+  require_absolute_paths: true  # Require absolute paths in bash commands
+
+cli:
+  streaming:
+    enable_response_streaming: true  # Enable incremental response streaming
+    chunk_display_delay: 0.0  # Delay between chunks in seconds (0 = immediate)
+    enable_deduplication: true  # Enable deduplication of response chunks across iterations
+    deduplication_method: hash  # Method for deduplication: 'hash' or 'exact'

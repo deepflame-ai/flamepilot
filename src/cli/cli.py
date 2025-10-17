@@ -4,6 +4,7 @@ import sys
 import os
 import asyncio
 import time
+import argparse
 from pathlib import Path
 from typing import List
 
@@ -17,6 +18,7 @@ load_dotenv()
 from google.adk.runners import Runner
 
 from .agent_integration import call_agent_async, call_agent_async_streaming, get_session_service
+from config import load_config
 
 from agents.agent import root_agent
 
@@ -37,7 +39,7 @@ from agents.tools.todo_state import session_todos
 class OpenFOAMCLI:
     """Interactive command-line interface for OpenFOAM Agent Team."""
 
-    def __init__(self, session_manager=None, file_manager=None, cli_utils=None, command_handlers=None, streaming_enabled=True):
+    def __init__(self, session_manager=None, file_manager=None, cli_utils=None, command_handlers=None, streaming_enabled=True, response_streaming_enabled=None, dev_mode: bool = False):
         self.current_agent = "openfoam_agent"
         self.available_agents = get_available_agents()
         self.agent_objects = get_agent_objects()
@@ -46,6 +48,13 @@ class OpenFOAMCLI:
         self.sessions_dir = Path.home() / ".openfoam_sessions"
         self.history_file = Path.home() / ".openfoam_cli_history"
         self.streaming_enabled = streaming_enabled
+
+        # Load streaming configuration
+        config = load_config()
+        cli_config = config.get('cli', {}).get('streaming', {})
+        self.response_streaming_enabled = response_streaming_enabled if response_streaming_enabled is not None else cli_config.get('enable_response_streaming', True)
+        self.chunk_display_delay = cli_config.get('chunk_display_delay', 0.0)
+        self.dev_mode = dev_mode
 
         # Initialize components (dependency injection with defaults)
         self.initialize_components(session_manager, file_manager, cli_utils, command_handlers)
@@ -89,15 +98,28 @@ class OpenFOAMCLI:
 
         # Try to load session state
         session_data = self.session_manager.load_session_state(self.session_id)
+        # Display ASCII art banner
+        print(r"""
+ ______   _______  _______  _______  _______  ___      _______  __   __  _______ 
+|      | |       ||       ||       ||       ||   |    |   _   ||  |_|  ||       |
+|  _    ||    ___||    ___||    _  ||    ___||   |    |  |_|  ||       ||    ___|
+| | |   ||   |___ |   |___ |   |_| ||   |___ |   |    |       ||       ||   |___ 
+| |_|   ||    ___||    ___||    ___||    ___||   |___ |       ||       ||    ___|
+|       ||   |___ |   |___ |   |    |   |    |       ||   _   || ||_|| ||   |___ 
+|______| |_______||_______||___|    |___|    |_______||__| |__||_|   |_||_______|
+
+                        DeepFlame CFD Agent System v1.0
+        """)
+
         if session_data:
             self.current_agent = session_data.get("current_agent", "openfoam_agent")
             # Load todos
             from agents.tools.todo_models import TodoInfo
             todos_data = session_data.get("todos", [])
             session_todos[self.session_id] = [TodoInfo(**t) for t in todos_data]
-            print(f"OpenFOAM Agent Team CLI initialized - Session '{self.session_id}' loaded")
+            print(f"Session '{self.session_id}' loaded")
         else:
-            print("OpenFOAM Agent Team CLI initialized - New session created")
+            print("New session created")
             self._save_session_state()
 
         print("Type '/help' for available commands, 'exit' or 'quit' to quit")
@@ -169,34 +191,62 @@ class OpenFOAMCLI:
                 context = f"\nFile Context: {self.file_manager.current_context}\n{context_content}"
 
             if self.streaming_enabled:
-                # Use streaming mode
-                response_parts = []
-                async for event in call_agent_async_streaming(self.runner, self.USER_ID, self.session_id, context):
-                    await self.display_streaming_event(event)
-                    if event['type'] == 'final_response':
-                        response_parts.append(event['data']['text'])
-                return f"Agent '{self.current_agent}' response:\n{''.join(response_parts)}"
+                if self.response_streaming_enabled:
+                    # Use streaming mode with incremental response display
+                    response_parts = []
+                    first_chunk = True
+
+                    try:
+                        async for event in call_agent_async_streaming(self.runner, self.USER_ID, self.session_id, context):
+                            await self.display_streaming_event(event)
+                            if event.type == 'final_response':
+                                response_parts.append(event.data.get('text', ''))
+                        # return f"Agent '{self.current_agent}' response:\n{''.join(response_parts)}"
+                        return ""
+                    except Exception as e:
+                        return f"Error calling agent '{self.current_agent}': {e}"
             else:
                 # Use legacy batch mode
                 response = await call_agent_async(self.runner, self.USER_ID, self.session_id, context)
-                return f"Agent '{self.current_agent}' response:\n{response}"
+                # return f"Agent '{self.current_agent}' response:\n{response}"
+                return ""
         except Exception as e:
             return f"Error calling agent '{self.current_agent}': {e}"
 
     async def display_streaming_event(self, event):
         """Display a streaming event to the user with enhanced tool transparency."""
-        event_type = event['type']
-        data = event['data']
+        # Handle both dict and object formats for backward compatibility
+        if isinstance(event, dict):
+            event_type = event.get('type')
+            data = event.get('data', {})
+        else:
+            event_type = event.type
+            data = event.data
+        if self.dev_mode:
+            print(f"\n[DEV]:\n{event}\n")
 
         if event_type == 'tool_call_start':
             # Enhanced tool call display with arguments and complexity
-            tool_name = data['tool_name']
+            tool_name = data.get('tool_name', 'unknown_tool')
             complexity = data.get('estimated_complexity', 'medium')
-            args_preview = self._format_tool_args(data['tool_args'])
+            tool_args = data.get('tool_args', {})
+
+            # Debug: print what we have
+            if self.dev_mode:
+                print(f"[DEBUG] tool_name: {tool_name}, tool_args: {tool_args}")
+
+            args_preview = self._format_tool_args(tool_args, tool_name)
 
             print(f"\n🔧 [TOOL] {tool_name}")
             if args_preview:
-                print(f"   Args: {args_preview}")
+                # Special display for bash tools - show command prominently
+                if tool_name in ['bash', 'openfoam_bash', 'deepflame_bash']:
+                    print(f"   Command: {args_preview}")
+                else:
+                    print(f"   Args: {args_preview}")
+            elif tool_name in ['bash', 'openfoam_bash', 'deepflame_bash'] and self.dev_mode:
+                # If no command found for bash tools, show a warning in dev mode
+                print(f"   [WARNING] No command found in tool_args: {tool_args}")
             print(f"   Status: Running... (estimated: {self._get_eta_text(complexity)})", end='', flush=True)
 
         elif event_type == 'tool_call_complete':
@@ -230,19 +280,39 @@ class OpenFOAMCLI:
 
 
         elif event_type == 'iteration_start':
-            if event['iteration'] > 0:
-                print(f"\n🔄 [ITERATION {event['iteration']}] Analyzing...")
+            if hasattr(event, 'iteration') and event.iteration > 0:
+                print(f"\n🔄 [ITERATION {event.iteration}] Analyzing...")
+
+        elif event_type == 'response_chunk':
+            # Display response chunks immediately for real-time feedback
+            chunk_text = data.get('text', '')
+            if chunk_text:
+                print(f"\n🤖 [AGENT] \n{chunk_text}\n", end='', flush=True)
+
+        elif event_type == 'final_response':
+            # Final response completion is handled in main loop
+            pass
 
         elif event_type == 'error':
             print(f"\n❌ [ERROR] {data['message']}")
 
         # final_response is handled in the main processing loop
 
-    def _format_tool_args(self, args: dict) -> str:
+    def _format_tool_args(self, args, tool_name=None):
         """Format tool arguments for display."""
         if not args:
             return ""
 
+        # Special handling for bash tools - show command prominently
+        if tool_name in ['bash', 'openfoam_bash', 'deepflame_bash']:
+            command = args.get('command', '')
+            description = args.get('description', '')
+            if command:
+                # For bash tools, return just the command (will be displayed separately)
+                return command
+            return ""
+
+        # Default formatting for other tools
         formatted = []
         for key, value in args.items():
             if isinstance(value, str) and len(value) > 50:
@@ -328,6 +398,7 @@ class OpenFOAMCLI:
 
         while self.running:
             try:
+                print("\n\n")
                 user_input = input(self.get_prompt()).strip()
                 response = await self.process_user_input(user_input)
                 if response:
@@ -343,7 +414,11 @@ class OpenFOAMCLI:
 
 def main():
     """Main entry point for the CLI."""
-    cli = OpenFOAMCLI()
+    parser = argparse.ArgumentParser(prog="df-agent", description="DeepFlame Agent CLI")
+    parser.add_argument("-dev", "--dev", action="store_true", help="Enable developer debug output")
+    args = parser.parse_args()
+
+    cli = OpenFOAMCLI(dev_mode=args.dev)
     asyncio.run(cli.run())
 
 

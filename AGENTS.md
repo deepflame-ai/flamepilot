@@ -3,7 +3,7 @@
 ## Build/Test Commands
 - Install in development mode: `pip install -e .`
 - Run CLI: `df-agent` (after installation)
-- Run tests: `pytest` (single test: `pytest tests/test_file.py::test_function`)
+- Run tests: `pytest` (single test: `pytest tests/unit/tools/test_file.py::test_function`)
 - No linting tools configured - follow PEP 8 style guidelines
 
 ## Code Style Guidelines
@@ -29,6 +29,66 @@
 - Agent instructions in separate prompt.py files
 - Tool functions return status dicts, log execution with print statements
 - **IMPORTANT**: Never use default parameter values in tool function signatures - Google AI schema validation prohibits defaults
+- **StreamingEvent**: Inherits from Google ADK Event class for better content handling and Event compatibility
+  - Enhanced with rich metadata fields: event_category, performance_metrics, error_context, event_chain, tool_metadata
+  - Supports event relationships and performance tracking for comprehensive agent execution monitoring
+  - Maintains backward compatibility with dict-like access while leveraging Event class capabilities
+
+## Agent Prompt Guidelines
+
+### Dynamic Task Management Protocol
+- **ALWAYS call todoread at the start of conversations** to check existing progress and understand current task state
+- **For complex tasks (3+ steps), IMMEDIATELY create structured todos** using todowrite with specific, actionable items
+- **Call todoread frequently throughout conversations** to track progress, prioritize next steps, and maintain context
+- **Update todo status after completing tasks** or encountering issues (mark as 'completed', 'in_progress', or 'cancelled')
+- **Break down user requests into specific, actionable todo items** with unique IDs for systematic tracking
+- **Use todowrite to modify existing todos** when plans change or new requirements emerge
+- **Coordinate multi-step workflows** by maintaining todo state across conversation turns
+
+### CFD-Specific Guidelines
+- **DeepFlame Simulation Setup Protocol**: ALWAYS set "stopAt" key in "system/controlDict" to "writeNow" during initial setup stages to ensure setup correctness verification before running full production simulations
+- **Ydefault File Configuration**: Ydefault file in 0/ directory provides default mass fractions for chemical species without explicit boundary condition files - essential for combustion cases with multiple species
+- **Absolute Path Requirements**: ALWAYS use absolute paths for chemical mechanism file references in CanteraTorchProperties - relative paths will cause simulation failures
+- **Tool Selection Criteria**: Use edit tool for modifications with fuzzy matching/multi-line changes; use write tool for simple file creation when you have complete content
+
+### Python Chemical Calculations
+- **Prefer inline Python execution** over creating script files for chemical property calculations using Cantera
+- **Use bash tool with 'python -c "code"'** for simple calculations to avoid filesystem clutter
+- **Critical**: When using Cantera Solution() in inline code, ALWAYS use absolute paths for mechanism files
+- **Only create Python script files** when calculations are complex or require multiple statements
+- **Security validation applies** to both inline code and script files - must import Cantera and perform chemical calculations
+
+## Todo System Usage Patterns
+
+### When to Use Todo System
+**Use todowrite/todoread proactively in these scenarios:**
+
+1. **Complex multi-step tasks** - When a task requires 3 or more distinct steps or actions
+2. **Non-trivial and complex tasks** - Tasks that require careful planning or multiple operations
+3. **User explicitly requests todo list** - When the user directly asks you to use the todo list
+4. **User provides multiple tasks** - When users provide a list of things to be done (numbered or comma-separated)
+5. **After receiving new instructions** - Immediately capture user requirements as todos
+6. **After completing a task** - Mark it complete and add any new follow-up tasks
+7. **When you start working on a new task** - Mark the todo as in_progress (limit to ONE task at a time)
+
+### When NOT to Use Todo System
+**Skip using todo system when:**
+1. There is only a single, straightforward task
+2. The task is trivial and tracking it provides no organizational benefit
+3. The task can be completed in less than 3 trivial steps
+4. The task is purely conversational or informational
+
+### Task State Management
+- **pending**: Task not yet started
+- **in_progress**: Currently working on (limit to ONE task at a time)
+- **completed**: Task finished successfully
+- **cancelled**: Task no longer needed
+
+### Session-Based Persistence
+- **Todo state is maintained per session** using session_id parameter
+- **Automatic persistence** across conversation turns within the same session
+- **Session isolation** ensures todos from different sessions don't interfere
+- **State recovery** when switching back to a session with existing todos
 
 ## Tools
 
@@ -48,6 +108,7 @@ The read tool provides secure file access for agents with the following features
 
 **Features:**
 - Line number formatting: Cat -n style with 5-digit padding
+- JSON-safe encoding: Content is JSON-encoded to handle special characters and quotes safely
 - Long line truncation: Lines > 2000 chars are truncated with "..."
 - Pagination: Shows "has_more" flag and continuation hints
 - File suggestions: When file not found, suggests similar filenames in the same directory
@@ -152,19 +213,29 @@ result = glob("**/*.{md,txt}")
 - Use relative paths for better readability in results
 
 ### Edit Tool
-File editing tool that performs exact string replacements in files.
+Advanced file editing tool with sophisticated string replacement and fuzzy matching.
 
 **Parameters:**
 - `filePath` (str): Absolute path to the file to modify
-- `oldString` (str): The text to replace
-- `newString` (str): The text to replace it with
-- `replaceAll` (bool): Replace all occurrences (default: false)
+- `oldString` (str): The text to replace (can be empty for write operations)
+- `newString` (str): The text to replace it with (must be different from oldString)
+- `replaceAll` (bool): Replace all occurrences (default false)
 
 **Features:**
-- Exact string matching with context preservation
-- Optional replace-all functionality
-- File validation and error handling
-- Preserves file permissions and encoding
+- **9 different replacer strategies** for robust matching:
+  - Simple exact matching
+  - Line-trimmed matching (ignores leading/trailing whitespace)
+  - Block anchor matching with similarity scoring
+  - Whitespace-normalized matching
+  - Indentation-flexible matching
+  - Escape sequence handling
+  - Trimmed boundary matching
+  - Context-aware multi-line matching
+  - Multi-occurrence exact matching
+- **Empty oldString support**: When oldString is empty/whitespace, acts as a write operation
+- **Fuzzy matching**: Uses Levenshtein distance for approximate matches
+- **Syntax validation**: Compiles Python files after editing
+- **Diff generation**: Provides unified diffs of changes
 
 **Usage Examples:**
 ```python
@@ -173,12 +244,101 @@ result = edit("src/agents/agent.py", "old_text", "new_text")
 
 # Replace all occurrences
 result = edit("config.py", "DEBUG", "PRODUCTION", replaceAll=True)
+
+# Write new content (empty oldString)
+result = edit("new_file.txt", "", "New file content")
 ```
 
 **Best Practices:**
 - Use unique strings to avoid unintended replacements
-- Test replacements on backup files first
-- Use replaceAll carefully to avoid over-replacement
+- For multi-line changes, include sufficient context
+- Empty oldString enables write functionality
+- Review diffs before applying large changes
+
+### Write Tool
+File writing tool that creates or overwrites files with content validation.
+
+**Parameters:**
+- `filePath` (str): Absolute path to the file to write
+- `content` (str): The content to write to the file
+
+**Features:**
+- **Overwrite protection**: Handles existing vs new files
+- **Diff generation**: Shows changes for existing files
+- **Syntax validation**: Compiles Python files after writing
+- **Path validation**: Ensures files are within project directory
+- **UTF-8 encoding**: Proper text encoding with error handling
+
+**Usage Examples:**
+```python
+# Create new file
+result = write("new_file.txt", "Hello world")
+
+# Overwrite existing file
+result = write("existing.txt", "New content")
+```
+
+**Best Practices:**
+- Use absolute paths for consistency
+- Prefer edit tool for modifications to existing files
+- Check result metadata for diff information
+
+### Bash Tool
+Execute safe bash commands for file system exploration and Python chemical calculations.
+
+**Parameters:**
+- `command` (str): The bash command to execute (must be whitelisted)
+- `timeout` (int): Optional timeout in milliseconds (default 120000ms / 2 minutes)
+- `description` (str): Clear, concise description of what this command does in 5-10 words
+
+**Security Features:**
+- Command whitelist: Allows read-only commands (`find`, `ls`, `pwd`, `head`, `tail`, `wc`, `file`, `stat`, `du`, `tree`), Python execution (`python`, `python3`), and path utilities (`realpath`)
+- Absolute path enforcement: Requires absolute paths for file references (configurable)
+- Path validation: Ensures all file paths stay within project directory
+- Python script validation: Scripts must import Cantera and perform chemical calculations
+- No destructive operations: Prevents dangerous commands and file operations outside temp directory
+
+**Python/Cantera Support:**
+- Allows execution of Python scripts that use Cantera for chemical stoichiometric calculations
+- Validates script content for Cantera imports and chemical calculation patterns
+- Blocks dangerous operations like `os.system()`, `subprocess`, and arbitrary file writes
+- Requires Cantera library to be installed and available
+
+**Features:**
+- Timeout protection: Commands are terminated after specified timeout
+- Output truncation: Long outputs are truncated at 30,000 characters
+- Comprehensive error handling: Captures both stdout and stderr
+- Exit code reporting: Returns command execution status
+
+**Usage Examples:**
+```python
+# List directory contents
+result = bash("ls -la", 30000, "List directory contents")
+
+# Find files by pattern
+result = bash("find . -name '*.py' -type f", 60000, "Find Python files")
+
+# Check file type
+result = bash("file constant/polyMesh/boundary", 10000, "Check mesh file type")
+
+# Get word count
+result = bash("wc -l system/controlDict", 10000, "Count lines in controlDict")
+
+# Get absolute path for a file
+result = bash("realpath src/agents/agent.py", 5000, "Get absolute path for agent.py")
+
+# Run Cantera chemical calculations
+result = bash("python calculate_ic.py", 30000, "Calculate initial conditions using Cantera")
+```
+
+**Best Practices:**
+- **REQUIRED**: Use absolute paths for all file references (configurable)
+- Use `realpath <path>` to get absolute paths for existing files
+- Example: `realpath src/agents/agent.py` → `/full/path/to/project/src/agents/agent.py`
+- Avoid relative paths like `../`, `./`, or bare filenames
+- Specify reasonable timeouts for long-running commands
+- Check result status and exit codes
+- Use descriptive command descriptions for logging
 
 ### List Tool
 Directory listing tool with glob pattern filtering.
@@ -322,3 +482,41 @@ if "dfLowMachFoam" in result["utilities"]:
 - Run before combustion simulations
 - Verify OpenFOAM compatibility
 - Use for workflow validation
+
+### StreamingEvent Class
+Streaming event system that inherits from Google ADK Event class for enhanced content handling.
+
+**Features:**
+- **Event Inheritance**: Inherits from Google ADK Event class for proper content structure and metadata
+- **Automatic Field Copying**: `from_event()` method copies all Event fields automatically
+- **Streaming-Specific Fields**: Adds `streaming_type`, `streaming_data`, and `iteration` fields
+- **Backward Compatibility**: Dict-like access maintained for existing code
+- **Dynamic Author**: Uses actual agent name from `runner.agent.name` for Event author field
+
+**Usage Examples:**
+```python
+# Create from Event object (automatic field copying)
+streaming_event = StreamingEvent.from_event(
+    event=runner_event,
+    streaming_type='response_chunk',
+    streaming_data={'text': 'chunk content'},
+    iteration=1
+)
+
+# Traditional constructor (manual field setting)
+streaming_event = StreamingEvent(
+    author='openfoam_agent',
+    streaming_type='tool_call_start',
+    streaming_data={'tool_name': 'read'},
+    iteration=2
+)
+
+# Dict-like access (backward compatible)
+event_type = streaming_event['type']
+event_data = streaming_event['data']
+```
+
+**Best Practices:**
+- Use `from_event()` when creating StreamingEvent from runner Event objects
+- Author field is automatically set to the actual agent name
+- StreamingEvent maintains full Event class compatibility and methods

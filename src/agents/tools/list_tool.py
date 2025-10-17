@@ -55,7 +55,7 @@ def list(path: str, ignore: List[str]) -> Dict[str, Any]:
         # Warn if accessing outside project
         project_root = pathlib.Path.cwd()
         if not _is_contained(full_path, project_root):
-            print(f"Warning: Accessing directory outside project directory: {full_path}")
+            print(f"\n   Warning: Accessing directory outside project directory: {full_path}")
 
         # Prepare ignore patterns
         all_ignores = IGNORE_PATTERNS + ignore

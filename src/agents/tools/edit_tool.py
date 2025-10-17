@@ -2,45 +2,53 @@ import os
 import pathlib
 import difflib
 import py_compile
+import re
 from typing import Dict, Any, Optional, List, Generator
 
 # Similarity thresholds for block anchor fallback matching
 SINGLE_CANDIDATE_SIMILARITY_THRESHOLD = 0.0
 MULTIPLE_CANDIDATES_SIMILARITY_THRESHOLD = 0.3
 
-def edit(filePath: str, oldString: str, newString: str, replaceAll: bool) -> Dict[str, Any]:
+def edit(file_path: str, old_string: str, new_string: str, replace_all: bool) -> Dict[str, Any]:
     """Edit file by performing exact string replacements.
 
     Args:
-        filePath: The absolute path to the file to modify.
-        oldString: The text to replace.
-        newString: The text to replace it with (must be different from oldString).
-        replaceAll: Replace all occurrences of oldString (true) or just the first occurrence (false).
+        file_path: The absolute path to the file to modify.
+        old_string: The text to replace.
+        new_string: The text to replace it with (must be different from old_string).
+        replace_all: Replace all occurrences of old_string (true) or just the first occurrence (false).
 
     Returns:
         Dict containing status, output, and metadata.
     """
     try:
-        if oldString == newString:
+        if old_string == new_string:
             return {
                 'status': 'error',
-                'error_message': 'oldString and newString must be different'
+                'error_message': 'old_string and new_string must be different'
             }
 
         # Validate and resolve path
-        full_path = pathlib.Path(filePath).resolve()
+        full_path = pathlib.Path(file_path).resolve()
         if not full_path.is_file():
             return {
                 'status': 'error',
-                'error_message': f'File not found or is directory: {filePath}'
+                'error_message': 'File not found or is directory: {}'.format(file_path)
             }
 
         # Check if path is within project
         project_root = pathlib.Path.cwd()
         if not _is_contained(full_path, project_root):
-            print(f"Warning: Editing file outside project directory: {full_path}")
+            print("\n   Warning: Editing file outside project directory: {}".format(full_path))
 
-        # Read file content
+        # Reject empty old_string - use write tool for file creation
+        if not old_string.strip():
+            return {
+                'status': 'error',
+                'error_message': 'old_string cannot be empty or whitespace-only. Use write tool for file creation.'
+            }
+
+        # Read file content for normal edit operations
         with open(full_path, 'r', encoding='utf-8', errors='replace') as f:
             content = f.read()
 
@@ -48,11 +56,11 @@ def edit(filePath: str, oldString: str, newString: str, replaceAll: bool) -> Dic
         if _is_binary(content):
             return {
                 'status': 'error',
-                'error_message': f'Cannot edit binary file: {filePath}'
+                'error_message': 'Cannot edit binary file: {}'.format(file_path)
             }
 
         # Perform replacement
-        new_content = _replace(content, oldString, newString, replaceAll)
+        new_content = _replace(content, old_string, new_string, replace_all)
 
         # Generate diff
         diff_lines = list(difflib.unified_diff(
@@ -74,11 +82,11 @@ def edit(filePath: str, oldString: str, newString: str, replaceAll: bool) -> Dic
                 import py_compile
                 py_compile.compile(str(full_path), doraise=True)
             except py_compile.PyCompileError as e:
-                print(f"Warning: Syntax error after edit: {e}")
+                print("\n   Warning: Syntax error after edit: {}".format(e))
 
         return {
             'status': 'success',
-            'output': f'Edited {filePath}',
+            'output': 'Edited {}'.format(file_path),
             'metadata': {
                 'diff': diff_str,
                 'changed': content != new_content
@@ -88,10 +96,10 @@ def edit(filePath: str, oldString: str, newString: str, replaceAll: bool) -> Dic
     except Exception as e:
         return {
             'status': 'error',
-            'error_message': f'Error editing file: {str(e)}'
+            'error_message': 'Error editing file: {}'.format(str(e))
         }
 
-def _is_contained(target: pathlib.Path, container: pathlib.Path) -> bool:
+def _is_contained(target, container):
     """Check if target path is within container path."""
     try:
         target.relative_to(container)
@@ -99,7 +107,7 @@ def _is_contained(target: pathlib.Path, container: pathlib.Path) -> bool:
     except ValueError:
         return False
 
-def _is_binary(content: str) -> bool:
+def _is_binary(content):
     """Check if content is binary."""
     if len(content) == 0:
         return False
@@ -116,44 +124,74 @@ def _is_binary(content: str) -> bool:
     # If >30% non-printable, consider binary
     return (non_printable / len(content)) > 0.3
 
-def _replace(content: str, old_string: str, new_string: str, replace_all: bool) -> str:
+def _replace(content, old_string, new_string, replace_all):
     """Replace old_string with new_string using various replacers."""
     replacers = [
         SimpleReplacer,
         LineTrimmedReplacer,
         BlockAnchorReplacer,
+        WhitespaceNormalizedReplacer,
+        IndentationFlexibleReplacer,
+        EscapeNormalizedReplacer,
+        TrimmedBoundaryReplacer,
+        ContextAwareReplacer,
         MultiOccurrenceReplacer,
     ]
 
-    for replacer in replacers:
-        matches = list(replacer(content, old_string))
-        if matches:
-            match = matches[0]
-            count = content.count(match)
-            if replace_all or count == 1:
-                if replace_all:
-                    return content.replace(match, new_string)
-                else:
-                    return content.replace(match, new_string, 1)
-            else:
-                raise ValueError("oldString found multiple times and requires more code context to uniquely identify the intended match")
+    not_found = True
 
-    raise ValueError("oldString not found in content")
+    for replacer in replacers:
+        for search in replacer(content, old_string):
+            index = content.find(search)
+            if index == -1:
+                continue
+            not_found = False
+            if replace_all:
+                return content.replace(search, new_string)
+            last_index = content.rfind(search)
+            if index != last_index:
+                continue
+            return content[:index] + new_string + content[index + len(search):]
+
+    if not_found:
+        raise ValueError("oldString not found in content")
+    raise ValueError("oldString found multiple times and requires more code context to uniquely identify the intended match")
 
 # Replacer types
-Replacer = Generator[str, None, None]
+# Replacer type definition removed for compatibility
 
-def SimpleReplacer(content: str, find: str) -> Replacer:
+def levenshtein(a, b):
+    """Levenshtein distance."""
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    matrix = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
+    for i in range(len(a) + 1):
+        matrix[i][0] = i
+    for j in range(len(b) + 1):
+        matrix[0][j] = j
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            matrix[i][j] = min(
+                matrix[i - 1][j] + 1,
+                matrix[i][j - 1] + 1,
+                matrix[i - 1][j - 1] + cost
+            )
+    return matrix[len(a)][len(b)]
+
+def SimpleReplacer(content, find):
     """Simple exact match replacer."""
     if find in content:
         yield find
 
-def LineTrimmedReplacer(content: str, find: str) -> Replacer:
+def LineTrimmedReplacer(content, find):
     """Replacer that trims lines for matching."""
     original_lines = content.split("\n")
     search_lines = find.split("\n")
 
-    if search_lines[-1] == "":
+    if search_lines and search_lines[-1] == "":
         search_lines.pop()
 
     for i in range(len(original_lines) - len(search_lines) + 1):
@@ -167,12 +205,12 @@ def LineTrimmedReplacer(content: str, find: str) -> Replacer:
             match_lines = original_lines[i:i + len(search_lines)]
             yield "\n".join(match_lines)
 
-def BlockAnchorReplacer(content: str, find: str) -> Replacer:
+def BlockAnchorReplacer(content, find):
     """Replacer using block anchors with similarity."""
     original_lines = content.split("\n")
     search_lines = find.split("\n")
 
-    if search_lines[-1] == "":
+    if search_lines and search_lines[-1] == "":
         search_lines.pop()
 
     if len(search_lines) < 3:
@@ -250,7 +288,156 @@ def BlockAnchorReplacer(content: str, find: str) -> Replacer:
         match_lines = original_lines[start_line:end_line + 1]
         yield "\n".join(match_lines)
 
-def MultiOccurrenceReplacer(content: str, find: str) -> Replacer:
+def WhitespaceNormalizedReplacer(content, find):
+    """Replacer that normalizes all whitespace for matching."""
+    def normalize_whitespace(text):
+        return re.sub(r'\s+', ' ', text).strip()
+
+    normalized_find = normalize_whitespace(find)
+
+    # Handle single line matches
+    lines = content.split("\n")
+    for i in range(len(lines)):
+        line = lines[i]
+        if normalize_whitespace(line) == normalized_find:
+            yield line
+        else:
+            # Check for substring matches
+            normalized_line = normalize_whitespace(line)
+            if normalized_line.find(normalized_find) != -1:
+                # Find the actual substring that matches
+                words = find.strip().split()
+                if words:
+                    pattern = r'\s+'.join(re.escape(word) for word in words)
+                    try:
+                        regex = re.compile(pattern)
+                        match = regex.search(line)
+                        if match:
+                            yield match.group(0)
+                    except re.error:
+                        pass
+
+    # Handle multi-line matches
+    find_lines = find.split("\n")
+    if len(find_lines) > 1:
+        for i in range(len(lines) - len(find_lines) + 1):
+            block = lines[i:i + len(find_lines)]
+            if normalize_whitespace('\n'.join(block)) == normalized_find:
+                yield '\n'.join(block)
+
+def IndentationFlexibleReplacer(content, find):
+    """Replacer that ignores consistent indentation differences."""
+    def remove_indentation(text):
+        lines = text.split("\n")
+        non_empty_lines = [line for line in lines if line.strip()]
+        if not non_empty_lines:
+            return text
+
+        min_indent = min(len(line) - len(line.lstrip()) for line in non_empty_lines)
+        return '\n'.join(line[min_indent:] if line.strip() else line for line in lines)
+
+    normalized_find = remove_indentation(find)
+    content_lines = content.split("\n")
+    find_lines = find.split("\n")
+
+    for i in range(len(content_lines) - len(find_lines) + 1):
+        block = content_lines[i:i + len(find_lines)]
+        if remove_indentation('\n'.join(block)) == normalized_find:
+            yield '\n'.join(block)
+
+def EscapeNormalizedReplacer(content, find):
+    """Replacer that handles escaped characters."""
+    def unescape_string(text):
+        return re.sub(r'\\(n|t|r|\'|\"|`|\\\\|\n|\$)', lambda m: {
+            'n': '\n', 't': '\t', 'r': '\r', "'": "'", '"': '"', '`': '`', '\\': '\\', '\n': '\n', '$': '$'
+        }.get(m.group(1), m.group(0)), text)
+
+    unescaped_find = unescape_string(find)
+
+    # Try direct match
+    if unescaped_find in content:
+        yield unescaped_find
+
+    # Try finding escaped versions
+    lines = content.split("\n")
+    find_lines = unescaped_find.split("\n")
+
+    for i in range(len(lines) - len(find_lines) + 1):
+        block = lines[i:i + len(find_lines)]
+        unescaped_block = unescape_string('\n'.join(block))
+
+        if unescaped_block == unescaped_find:
+            yield '\n'.join(block)
+
+def TrimmedBoundaryReplacer(content, find):
+    """Replacer that matches trimmed content boundaries."""
+    trimmed_find = find.strip()
+
+    if trimmed_find == find:
+        return
+
+    # Try to find the trimmed version
+    if trimmed_find in content:
+        yield trimmed_find
+
+    # Try finding blocks where trimmed content matches
+    lines = content.split("\n")
+    find_lines = find.split("\n")
+
+    for i in range(len(lines) - len(find_lines) + 1):
+        block = lines[i:i + len(find_lines)]
+
+        if '\n'.join(block).strip() == trimmed_find:
+            yield '\n'.join(block)
+
+def ContextAwareReplacer(content, find):
+    """Replacer that uses context similarity for multi-line blocks."""
+    find_lines = find.split("\n")
+    if len(find_lines) < 3:
+        return
+
+    # Remove trailing empty line if present
+    if find_lines and find_lines[-1] == "":
+        find_lines.pop()
+
+    content_lines = content.split("\n")
+
+    # Extract first and last lines as context anchors
+    first_line = find_lines[0].strip()
+    last_line = find_lines[-1].strip()
+
+    # Find blocks that start and end with the context anchors
+    for i in range(len(content_lines)):
+        if content_lines[i].strip() != first_line:
+            continue
+
+        # Look for the matching last line
+        for j in range(i + 2, len(content_lines)):
+            if content_lines[j].strip() == last_line:
+                # Found a potential context block
+                block_lines = content_lines[i:j + 1]
+                block = '\n'.join(block_lines)
+
+                # Check similarity
+                if len(block_lines) == len(find_lines):
+                    matching_lines = 0
+                    total_non_empty = 0
+
+                    for k in range(1, len(block_lines) - 1):
+                        block_line = block_lines[k].strip()
+                        find_line = find_lines[k].strip()
+
+                        if block_line or find_line:
+                            total_non_empty += 1
+                            if block_line == find_line:
+                                matching_lines += 1
+
+                    if total_non_empty == 0 or matching_lines / total_non_empty >= 0.5:
+                        yield block
+                        break
+            break
+
+def MultiOccurrenceReplacer(content, find):
     """Replacer that yields all exact matches."""
     start_index = 0
     while True:
@@ -259,24 +446,3 @@ def MultiOccurrenceReplacer(content: str, find: str) -> Replacer:
             break
         yield find
         start_index = index + len(find)
-
-def levenshtein(a: str, b: str) -> int:
-    """Levenshtein distance."""
-    if not a:
-        return len(b)
-    if not b:
-        return len(a)
-    matrix = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
-    for i in range(len(a) + 1):
-        matrix[i][0] = i
-    for j in range(len(b) + 1):
-        matrix[0][j] = j
-    for i in range(1, len(a) + 1):
-        for j in range(1, len(b) + 1):
-            cost = 0 if a[i - 1] == b[j - 1] else 1
-            matrix[i][j] = min(
-                matrix[i - 1][j] + 1,
-                matrix[i][j - 1] + 1,
-                matrix[i - 1][j - 1] + cost
-            )
-    return matrix[len(a)][len(b)]

@@ -2,6 +2,7 @@
 
 import asyncio
 import sys
+import json
 from typing import Dict, Any, Optional, List, Callable, AsyncGenerator, Literal, Union
 import time
 
@@ -12,6 +13,10 @@ from google.adk.sessions import InMemorySessionService
 from google.adk.agents import Agent
 from google.adk.models.lite_llm import LiteLlm
 from google.adk.sessions import InMemorySessionService
+from google.adk.events.event import Event
+
+from pydantic import Field
+from config import load_config
 
 # Dynamic agent loading will be implemented later
 # For now, use hardcoded agents that match the registry
@@ -26,10 +31,109 @@ AGENT_MODEL = LiteLlm(model="deepseek/deepseek-chat")
 EventType = Literal[
     'tool_call_start', 'tool_call_complete', 'tool_call_progress',
     'iteration_start', 'iteration_complete', 'delegation_start',
-    'delegation_complete', 'error', 'final_response'
+    'delegation_complete', 'error', 'response_chunk', 'final_response'
 ]
 
-StreamingEvent = Dict[str, Any]  # Structure: {'type': EventType, 'data': Any, 'timestamp': float, 'iteration': int}
+class StreamingEvent(Event):
+    """Streaming event for agent execution, inheriting from Event for better content handling.
+
+    Enhanced with rich metadata, performance metrics, and event relationships for
+    comprehensive agent execution tracking.
+    """
+
+    streaming_type: EventType
+    streaming_data: Optional[Dict[str, Any]] = None
+    iteration: int = 0
+
+    # Enhanced metadata fields
+    event_category: str = Field(default="agent_execution", description="Category for event organization")
+    performance_metrics: Optional[Dict[str, Any]] = Field(default=None, description="Performance data like timing, memory usage")
+    error_context: Optional[Dict[str, Any]] = Field(default=None, description="Error details and recovery suggestions")
+    event_chain: Optional[List[str]] = Field(default=None, description="Chain of related event IDs for tracing")
+    tool_metadata: Optional[Dict[str, Any]] = Field(default=None, description="Tool-specific metadata and configuration")
+
+    @classmethod
+    def from_event(
+        cls,
+        event: Event,
+        streaming_type: EventType,
+        streaming_data: Optional[Dict[str, Any]] = None,
+        iteration: int = 0,
+        event_category: str = "agent_execution",
+        performance_metrics: Optional[Dict[str, Any]] = None,
+        error_context: Optional[Dict[str, Any]] = None,
+        event_chain: Optional[List[str]] = None,
+        tool_metadata: Optional[Dict[str, Any]] = None
+    ) -> 'StreamingEvent':
+        """Create a StreamingEvent from an existing Google ADK Event object.
+
+        Copies all Event fields (author, content, etc.) and adds streaming-specific fields
+        with enhanced metadata for richer content handling.
+        """
+        # Create dict of all Event fields to copy
+        event_data = event.model_dump()
+
+        # Add streaming-specific fields with enhanced metadata
+        event_data.update({
+            'streaming_type': streaming_type,
+            'streaming_data': streaming_data,
+            'iteration': iteration,
+            'event_category': event_category,
+            'performance_metrics': performance_metrics,
+            'error_context': error_context,
+            'event_chain': event_chain,
+            'tool_metadata': tool_metadata
+        })
+
+        return cls(**event_data)
+
+    @property
+    def type(self) -> EventType:
+        """Backward compatibility property."""
+        return self.streaming_type
+
+    @property
+    def data(self) -> Dict[str, Any]:
+        """Backward compatibility property."""
+        if self.streaming_data:
+            return self.streaming_data
+        # For text-based events, extract from content
+        if self.content and self.content.parts:
+            text_content = {}
+            for part in self.content.parts:
+                if part.text:
+                    text_content['text'] = part.text
+                    break
+            return text_content
+        return {}
+
+    def __getitem__(self, key: str):
+        """Make it dict-like for backward compatibility."""
+        if key == 'type':
+            return self.streaming_type
+        elif key == 'data':
+            return self.data
+        elif key == 'timestamp':
+            return getattr(self, 'timestamp', None)
+        elif key == 'iteration':
+            return self.iteration
+        elif key == 'event_category':
+            return self.event_category
+        elif key == 'performance_metrics':
+            return self.performance_metrics
+        elif key == 'error_context':
+            return self.error_context
+        elif key == 'event_chain':
+            return self.event_chain
+        elif key == 'tool_metadata':
+            return self.tool_metadata
+        else:
+            raise KeyError(f"Key '{key}' not found")
+
+    def __contains__(self, key: str) -> bool:
+        """Support 'in' operator for dict compatibility."""
+        return key in ['type', 'data', 'timestamp', 'iteration', 'event_category',
+                      'performance_metrics', 'error_context', 'event_chain', 'tool_metadata']
 
 
 def _estimate_tool_complexity(tool_name: str, args: Dict[str, Any]) -> str:
@@ -134,7 +238,7 @@ def _analyze_tool_result_for_todo_update(tool_name: str, tool_args: Dict[str, An
 
 def _generate_tool_result_summary(result: Dict[str, Any]) -> str:
     """Generate a concise summary of tool execution results."""
-    print(f'DEBUG: Generating summary for tool result: {result= }')
+    # print(f'DEBUG: Generating summary for tool result: {result= }')
     tool_name = result.get('name', 'unknown_tool')
 
     if 'error' in result:
@@ -160,6 +264,15 @@ def _generate_tool_result_summary(result: Dict[str, Any]) -> str:
                         elif 'title' in result_data['data']:
                             return result_data['data']['title']
                     return "Todos updated"
+
+                # Special handling for read tool (JSON-encoded content)
+                if tool_name == 'read' and 'metadata' in result_data and isinstance(result_data['metadata'], dict):
+                    if 'title' in result_data:
+                        title = result_data['title']
+                        if 'preview' in result_data['metadata']:
+                            preview = result_data['metadata']['preview']
+                            return f"Read {title}: {preview[:60]}..." if len(preview) > 60 else f"Read {title}: {preview}"
+                        return f"Read {title}"
 
                 # Try to extract meaningful summary for other tools
                 if 'data' in result_data and isinstance(result_data['data'], dict):
@@ -223,6 +336,8 @@ class ToolProcessor:
     async def process_tool_calls(self, tool_calls: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Process a list of tool calls and return results."""
         results = []
+        
+        print(f"\n[DEBUG in agent_integration] {tool_calls=}\n")
 
         for tool_call in tool_calls:
             tool_name = tool_call.get('name')
@@ -306,32 +421,47 @@ async def call_agent_async_streaming(
     # Initialize tool processor for the current agent
     tool_processor = ToolProcessor(runner.agent, session_id)
 
+    # Get the agent name for event authorship
+    try:
+        agent_name = str(runner.agent.name)
+    except (AttributeError, TypeError):
+        agent_name = 'agent'
 
+
+
+    # Load streaming configuration
+    config = load_config()
+    streaming_config = config.get('cli', {}).get('streaming', {})
+    enable_deduplication = streaming_config.get('enable_deduplication', True)
+    deduplication_method = streaming_config.get('deduplication_method', 'hash')
 
     max_iterations = 2
     iteration = 0
     final_response_text = ""
+    displayed_chunks = set() if enable_deduplication else None  # Track chunks already displayed across iterations
+    response_started = False  # Track if response streaming has begun
 
-    yield {
-        'type': 'iteration_start',
-        'data': {'message': f'Starting agent processing for session {session_id}'},
-        'timestamp': time.time(),
-        'iteration': 0
-    }
+    yield StreamingEvent(
+        author=agent_name,
+        streaming_type='iteration_start',
+        streaming_data={'message': f'Starting agent processing for session {session_id}'},
+        iteration=0
+    )
 
     while iteration < max_iterations:
         iteration += 1
 
-        yield {
-            'type': 'iteration_start',
-            'data': {'iteration': iteration, 'max_iterations': max_iterations},
-            'timestamp': time.time(),
-            'iteration': iteration
-        }
+        yield StreamingEvent(
+            author=agent_name,
+            streaming_type='iteration_start',
+            streaming_data={'iteration': iteration, 'max_iterations': max_iterations},
+            iteration=iteration
+        )
 
         current_response_text = ""
         tool_calls_detected = False
         tool_calls = []
+        model_provided_tool_calls = set()  # Track tool calls that received model-provided results
         finish_reason = None
 
         try:
@@ -348,7 +478,46 @@ async def call_agent_async_streaming(
                                 current_response_text += chunk_text
                                 final_response_text += chunk_text
 
-                                # NO LONGER yielding response_chunk events - only final response
+                                # NEW: Yield response chunk immediately for real-time display (with optional deduplication)
+                                should_display = True
+                                deduplication_applied = False
+
+                                if enable_deduplication and displayed_chunks is not None:
+                                    if deduplication_method == 'hash':
+                                        chunk_hash = hash(chunk_text.strip())
+                                        if chunk_hash in displayed_chunks:
+                                            should_display = False
+                                            deduplication_applied = True
+                                        else:
+                                            displayed_chunks.add(chunk_hash)
+                                    elif deduplication_method == 'exact':
+                                        chunk_text_stripped = chunk_text.strip()
+                                        if chunk_text_stripped in displayed_chunks:
+                                            should_display = False
+                                            deduplication_applied = True
+                                        else:
+                                            displayed_chunks.add(chunk_text_stripped)
+
+                                if should_display:
+                                    response_started = True  # Track that response streaming has begun
+
+                                    yield StreamingEvent.from_event(
+                                        event=event,
+                                        streaming_type='response_chunk',
+                                        streaming_data={
+                                            'text': chunk_text,
+                                            'is_complete': False,
+                                            'chunk_length': len(chunk_text),
+                                            'total_length': len(final_response_text),
+                                            'deduplication_applied': deduplication_applied
+                                        },
+                                        iteration=iteration,
+                                        event_category='response_streaming',
+                                        performance_metrics={
+                                            'chunk_processing_time': time.time() - time.time(),  # Minimal timing
+                                            'memory_estimate': len(chunk_text) * 2  # Rough estimate
+                                        }
+                                    )
 
                         # Check for function responses - tool results provided by the model
                         elif hasattr(part, 'function_response') and part.function_response:
@@ -358,44 +527,70 @@ async def call_agent_async_streaming(
                             response_data = getattr(func_response, 'response', {})
 
                             # Yield tool completion event with model-provided result
-                            yield {
-                                'type': 'tool_call_complete',
-                                'data': {
+                            call_id = getattr(func_response, 'id', f'response_{iteration}')
+                            yield StreamingEvent.from_event(
+                                event=event,
+                                streaming_type='tool_call_complete',
+                                streaming_data={
                                     'tool_name': tool_name,
-                                    'call_id': getattr(func_response, 'id', f'response_{iteration}'),
+                                    'call_id': call_id,
                                     'status': 'success',
                                     'execution_time': 0.0,  # Model-provided, no execution time
                                     'result_summary': _generate_tool_result_summary({'name': tool_name, 'result': response_data}),
                                     'has_detailed_results': True,
                                     'model_provided_result': response_data
                                 },
-                                'timestamp': time.time(),
-                                'iteration': iteration
-                            }
+                                iteration=iteration
+                            )
+
+                            # Track that this tool call has been completed with model-provided result
+                            model_provided_tool_calls.add(call_id)
 
                         # Check for function calls - tool use initiated
                         elif hasattr(part, 'function_call') and part.function_call:
                             tool_calls_detected = True
+
+                            # Parse arguments - may come as JSON string or dict
+                            raw_arguments = getattr(part.function_call, 'args', {})
+                            if isinstance(raw_arguments, str):
+                                try:
+                                    parsed_arguments = json.loads(raw_arguments)
+                                except json.JSONDecodeError:
+                                    parsed_arguments = {}
+                            else:
+                                parsed_arguments = raw_arguments if isinstance(raw_arguments, dict) else {}
+
                             tool_call_info = {
                                 'id': getattr(part.function_call, 'id', f'call_{iteration}'),
                                 'name': getattr(part.function_call, 'name', ''),
-                                'arguments': getattr(part.function_call, 'arguments', {}),
+                                'arguments': parsed_arguments,
                                 'call_timestamp': time.time()
                             }
                             tool_calls.append(tool_call_info)
 
                             # Yield enhanced tool call start event
-                            yield {
-                                'type': 'tool_call_start',
-                                'data': {
+
+                            yield StreamingEvent.from_event(
+                                event=event,
+                                streaming_type='tool_call_start',
+                                streaming_data={
                                     'tool_name': tool_call_info['name'],
                                     'tool_args': tool_call_info['arguments'],
                                     'call_id': tool_call_info['id'],
                                     'estimated_complexity': _estimate_tool_complexity(tool_call_info['name'], tool_call_info['arguments'])
                                 },
-                                'timestamp': tool_call_info['call_timestamp'],
-                                'iteration': iteration
-                            }
+                                iteration=iteration,
+                                event_category='tool_execution',
+                                tool_metadata={
+                                    'tool_name': tool_call_info['name'],
+                                    'call_id': tool_call_info['id'],
+                                    'args_count': len(tool_call_info['arguments']),
+                                    'estimated_complexity': _estimate_tool_complexity(tool_call_info['name'], tool_call_info['arguments'])
+                                },
+                                performance_metrics={
+                                    'call_start_time': tool_call_info['call_timestamp']
+                                }
+                            )
 
                 # Check finish reason
                 if hasattr(event, 'finish_reason'):
@@ -404,62 +599,81 @@ async def call_agent_async_streaming(
             # NOTE: Delegation detection disabled - sub-agents are called as tools
 
         except Exception as e:
-            yield {
-                'type': 'error',
-                'data': {'message': f'Error during iteration {iteration}: {str(e)}', 'iteration': iteration},
-                'timestamp': time.time(),
-                'iteration': iteration
-            }
+            yield StreamingEvent(
+                author=agent_name,  # Keep agent_name for error events (no event context)
+                streaming_type='error',
+                streaming_data={'message': f'Error during iteration {iteration}: {str(e)}', 'iteration': iteration},
+                iteration=iteration
+            )
             break
 
         # Process tool calls that need manual execution
         # (skip tools that already have model-provided results)
         if tool_calls_detected:
             try:
-                tool_start_times = {call['id']: call['call_timestamp'] for call in tool_calls}
-                tool_results = await tool_processor.process_tool_calls(tool_calls)
+                # Filter out tool calls that already have model-provided results
+                manual_tool_calls = [call for call in tool_calls if call['id'] not in model_provided_tool_calls]
 
-                # Yield enhanced tool completion events for manually executed tools
-                for i, result in enumerate(tool_results):
-                    call_id = result.get('tool_call_id')
-                    start_time = tool_start_times.get(call_id, time.time())
-                    execution_time = time.time() - start_time
+                tool_results = []
+                if manual_tool_calls:  # Only process if there are tools that need manual execution
+                    tool_start_times = {call['id']: call['call_timestamp'] for call in manual_tool_calls}
+                    tool_results = await tool_processor.process_tool_calls(manual_tool_calls)
 
-                    # Generate result summary
-                    result_summary = _generate_tool_result_summary(result)
+                    # Yield enhanced tool completion events for manually executed tools
+                    for i, result in enumerate(tool_results):
+                        call_id = result.get('tool_call_id')
+                        start_time = tool_start_times.get(call_id, time.time())
+                        execution_time = time.time() - start_time
 
-                    # Check for automatic todo updates
-                    completed_todo_id = None
-                    tool_name = result.get('name', '')
-                    if 'result' in result and tool_name and tool_name not in ['todowrite', 'todoread']:
-                        tool_call_info = next((call for call in tool_calls if call['id'] == call_id), None)
-                        if tool_call_info:
-                            completed_todo_id = _analyze_tool_result_for_todo_update(
-                                tool_name, tool_call_info['arguments'], result, session_id
-                            )
+                        # Generate result summary
+                        result_summary = _generate_tool_result_summary(result)
 
-                    yield {
-                        'type': 'tool_call_complete',
-                        'data': {
-                            'tool_name': result.get('name'),
-                            'call_id': call_id,
-                            'status': 'success' if 'result' in result else 'error',
-                            'execution_time': execution_time,
-                            'result_summary': result_summary,
-                            'has_detailed_results': bool(result.get('result')),
-                            'error': result.get('error'),
-                            'execution_type': 'manual',  # Distinguish from model-provided results
-                            'completed_todo_id': completed_todo_id
-                        },
-                        'timestamp': time.time(),
-                        'iteration': iteration
-                    }
+                        # Check for automatic todo updates
+                        completed_todo_id = None
+                        tool_name = result.get('name', '')
+                        if 'result' in result and tool_name and tool_name not in ['todowrite', 'todoread']:
+                            tool_call_info = next((call for call in manual_tool_calls if call['id'] == call_id), None)
+                            if tool_call_info:
+                                completed_todo_id = _analyze_tool_result_for_todo_update(
+                                    tool_name, tool_call_info['arguments'], result, session_id
+                                )
+
+                        yield StreamingEvent(
+                            author=agent_name,
+                            streaming_type='tool_call_complete',
+                            streaming_data={
+                                'tool_name': result.get('name'),
+                                'call_id': call_id,
+                                'status': 'success' if 'result' in result else 'error',
+                                'execution_time': execution_time,
+                                'result_summary': result_summary,
+                                'has_detailed_results': bool(result.get('result')),
+                                'error': result.get('error'),
+                                'execution_type': 'manual',  # Distinguish from model-provided results
+                                'completed_todo_id': completed_todo_id
+                            },
+                            iteration=iteration
+                        )
 
                 # Continue with tool results as new input
                 if tool_results:
                     tool_content = f"Tool '{tool_results[0]['name']}' result: "
                     if 'result' in tool_results[0]:
-                        tool_content += str(tool_results[0]['result'])
+                        result_data = tool_results[0]['result']
+                        # Special handling for read tool with JSON-encoded content
+                        if (tool_results[0]['name'] == 'read' and
+                            isinstance(result_data, dict) and
+                            'metadata' in result_data and
+                            isinstance(result_data['metadata'], dict) and
+                            'encoding' in result_data['metadata'] and
+                            result_data['metadata']['encoding'] == 'json'):
+                            try:
+                                decoded_content = json.loads(result_data['output'])
+                                tool_content += decoded_content
+                            except (json.JSONDecodeError, KeyError):
+                                tool_content += str(result_data)  # Fallback to raw string
+                        else:
+                            tool_content += str(result_data)
                     elif 'error' in tool_results[0]:
                         tool_content += f"Error: {tool_results[0]['error']}"
 
@@ -470,12 +684,12 @@ async def call_agent_async_streaming(
                     continue
 
             except Exception as e:
-                yield {
-                    'type': 'error',
-                    'data': {'message': f'Error processing tool calls: {str(e)}'},
-                    'timestamp': time.time(),
-                    'iteration': iteration
-                }
+                yield StreamingEvent(
+        author=agent_name,
+                    streaming_type='error',
+                    streaming_data={'message': f'Error processing tool calls: {str(e)}'},
+                    iteration=iteration
+                )
                 break
 
         # NOTE: Delegation handling disabled - sub-agents are called as tools
@@ -483,41 +697,61 @@ async def call_agent_async_streaming(
         # Check if we need to continue iterating
         should_continue = (
             tool_calls_detected or
-            finish_reason in ["tool-calls", "incomplete", "continue"] or
-            (current_response_text and any(phrase in current_response_text.lower() for phrase in
-                                          ["i need to", "let me check", "i should", "next i'll", "then i can"]))
+            finish_reason in ["tool-calls", "incomplete", "continue"]
         )
 
-        yield {
-            'type': 'iteration_complete',
-            'data': {
+        yield StreamingEvent(
+        author=agent_name,
+            streaming_type='iteration_complete',
+            streaming_data={
                 'iteration': iteration,
                 'should_continue': should_continue,
                 'finish_reason': finish_reason,
                 'response_length': len(current_response_text)
             },
-            'timestamp': time.time(),
-            'iteration': iteration
-        }
+            iteration=iteration
+        )
 
         if should_continue and iteration < max_iterations:
-            # Prepare next iteration input
+            # Prepare next iteration input with completion guidance
             if current_response_text:
-                follow_up = f"Based on your previous response, please continue with the next steps: {current_response_text[:200]}..."
+                follow_up = f"""Based on your previous response, please continue with the next steps: {current_response_text[:200]}...
+
+COMPLETION CHECKLIST:
+- Are the user's original requirements fully satisfied?
+- Are there any pending todos that need completion?
+- Is there explicit user request for additional steps?
+
+If requirements are met and no todos remain, provide a final summary and conclude. Only continue if there are clearly unfinished tasks that require immediate attention."""
                 content = types.Content(role="user", parts=[types.Part(text=follow_up)])
             else:
-                follow_up = "Please continue with the analysis or next steps."
+                follow_up = """Please continue with the analysis or next steps.
+
+COMPLETION CHECKLIST:
+- Are the user's original requirements fully satisfied?
+- Are there any pending todos that need completion?
+- Is there explicit user request for additional steps?
+
+If requirements are met and no todos remain, provide a final summary and conclude. Only continue if there are clearly unfinished tasks that require immediate attention."""
                 content = types.Content(role="user", parts=[types.Part(text=follow_up)])
         else:
             break
 
-    # Yield final response
-    yield {
-        'type': 'final_response',
-        'data': {'text': final_response_text or "The agent completed the analysis but did not provide a final response."},
-        'timestamp': time.time(),
-        'iteration': iteration
-    }
+    # Yield final response with completion marker
+    final_text = final_response_text or "The agent completed the analysis but did not provide a final response."
+    yield StreamingEvent(
+        author=agent_name,
+        streaming_type='final_response',
+        content=types.Content(parts=[types.Part(text=final_text)]),
+        streaming_data={
+            'text': final_text,
+            'is_complete': True,
+            'total_length': len(final_text),
+            'response_started': response_started,
+            'unique_chunks_displayed': len(displayed_chunks) if displayed_chunks is not None else 0
+        },
+        iteration=iteration
+    )
 
 
 async def call_agent_async(runner: Runner, user_id: str, session_id: str, query: str, streaming: bool = False) -> Optional[str]:
@@ -548,8 +782,10 @@ async def call_agent_async(runner: Runner, user_id: str, session_id: str, query:
     # Collect all streaming events and return final response
     final_response = None
     async for event in call_agent_async_streaming(runner, user_id, session_id, query):
-        if event['type'] == 'final_response':
-            final_response = event['data']['text']
+        if isinstance(event, StreamingEvent) and event['type'] == 'final_response':
+            data = event['data']
+            if isinstance(data, dict) and 'text' in data:
+                final_response = data['text']
         # For backwards compatibility, we don't print intermediate events here
         # The CLI will handle that when using streaming mode
 

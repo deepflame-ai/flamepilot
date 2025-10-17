@@ -2,6 +2,7 @@ import os
 import pathlib
 from typing import Dict, Any, Optional, List
 import mimetypes
+import json
 
 DEFAULT_READ_LIMIT = 2000
 MAX_LINE_LENGTH = 2000
@@ -63,7 +64,8 @@ def read(filePath: str, offset: int, limit: int, skip_headers: bool) -> Dict[str
                 'total_lines': result['total_lines'],
                 'lines_read': result['lines_read'],
                 'has_more': result['has_more'],
-                'headers_skipped': result.get('headers_skipped', 0)
+                'headers_skipped': result.get('headers_skipped', 0),
+                'encoding': result.get('encoding', 'none')
             }
         }
 
@@ -83,7 +85,7 @@ def _resolve_and_validate_path(filePath: str) -> str:
     # Log external path access for security awareness
     project_root = _get_project_root()
     if not _is_path_contained(filePath, project_root):
-        print(f"Warning: Accessing file outside project directory: {filePath}")
+        print(f"\n   Warning: Accessing file outside project directory: {filePath}")
 
     return filePath
 
@@ -300,10 +302,11 @@ def _read_file_content(filepath: str, offset: int, limit: int, skip_headers: boo
     preview = "\n".join(line.rstrip('\n') for line in preview_lines)
 
     return {
-        'output': content,
+        'output': json.dumps(content),  # JSON-encode to handle quotes and special chars safely
         'preview': preview,
         'total_lines': total_lines,
         'lines_read': len(selected_lines),
         'has_more': has_more,
-        'headers_skipped': headers_skipped
+        'headers_skipped': headers_skipped,
+        'encoding': 'json'  # Indicate content is JSON-encoded
     }

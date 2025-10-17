@@ -74,18 +74,35 @@ def deepflame_bash(command: str, timeout: int, description: str) -> Dict[str, An
         if len(combined_output) > MAX_OUTPUT_LENGTH:
             combined_output = combined_output[:MAX_OUTPUT_LENGTH] + "\n\n(Output was truncated due to length limit)"
 
-        # Determine status based on exit code
-        status = 'success' if result.returncode == 0 else 'error'
-
-        return {
-            'status': status,
-            'output': combined_output,
-            'metadata': {
-                'exit': result.returncode,
-                'description': description,
-                'truncated': len(result.stdout + result.stderr) > MAX_OUTPUT_LENGTH
+        # Determine status and provide enhanced error information
+        if result.returncode == 0:
+            status = 'success'
+            return {
+                'status': status,
+                'output': combined_output,
+                'metadata': {
+                    'exit': result.returncode,
+                    'description': description,
+                    'truncated': len(result.stdout + result.stderr) > MAX_OUTPUT_LENGTH
+                }
             }
-        }
+        else:
+            # Enhanced error handling for DeepFlame commands
+            error_info = _analyze_deepflame_error(command, result.returncode, combined_output)
+            status = 'error'
+
+            return {
+                'status': status,
+                'output': combined_output,
+                'error_message': error_info['message'],
+                'metadata': {
+                    'exit': result.returncode,
+                    'description': description,
+                    'truncated': len(result.stdout + result.stderr) > MAX_OUTPUT_LENGTH,
+                    'error_type': error_info['type'],
+                    'suggestion': error_info['suggestion']
+                }
+            }
 
     except subprocess.TimeoutExpired:
         return {
@@ -183,6 +200,117 @@ def _is_contained(target: pathlib.Path, container: pathlib.Path) -> bool:
         return True
     except ValueError:
         return False
+
+def _analyze_deepflame_error(command: str, exit_code: int, output: str) -> Dict[str, str]:
+    """Analyze DeepFlame command errors and provide helpful information."""
+    try:
+        parts = shlex.split(command)
+        if not parts:
+            return {
+                'type': 'unknown',
+                'message': f'Command failed with exit code {exit_code}',
+                'suggestion': 'Check command syntax and ensure DeepFlame environment is properly sourced'
+            }
+
+        executable = parts[0]
+
+        # DeepFlame combustion solver errors
+        if executable in ['dfLowMachFoam', 'dfSprayFoam', 'dfHighSpeedFoam', 'dfReactingFoam']:
+            if 'Cannot find file' in output or 'No such file' in output:
+                return {
+                    'type': 'missing_case_files',
+                    'message': f'{executable} failed: Missing case files',
+                    'suggestion': 'Ensure system/controlDict, constant/chemistryProperties, constant/thermophysicalProperties, and combustion fields exist'
+                }
+            elif 'chemistry' in output.lower() and ('error' in output.lower() or 'failed' in output.lower()):
+                return {
+                    'type': 'chemistry_error',
+                    'message': f'{executable} failed: Chemistry configuration error',
+                    'suggestion': 'Check constant/chemistryProperties for valid Cantera mechanism and chemistry settings'
+                }
+            elif 'cantera' in output.lower() and ('error' in output.lower() or 'failed' in output.lower()):
+                return {
+                    'type': 'cantera_error',
+                    'message': f'{executable} failed: Cantera integration error',
+                    'suggestion': 'Verify Cantera installation, check mechanism file path, and ensure chemistryProperties is correctly configured'
+                }
+            elif 'divergence' in output.lower() or 'nan' in output.lower():
+                return {
+                    'type': 'solver_divergence',
+                    'message': f'{executable} failed: Combustion solver divergence',
+                    'suggestion': 'Check combustion boundary conditions, initial species concentrations, and temperature fields. Consider reducing CFL number'
+                }
+            elif 'flame' in output.lower() and ('extinct' in output.lower() or 'quench' in output.lower()):
+                return {
+                    'type': 'flame_extinction',
+                    'message': f'{executable} failed: Flame extinction detected',
+                    'suggestion': 'Check fuel/air ratio, flow conditions, and heat loss parameters that may cause flame quenching'
+                }
+
+        # DeepFlame utility errors
+        elif executable in ['canteraToFoam', 'foamToCantera']:
+            if 'cannot find' in output.lower() or 'no such file' in output.lower():
+                return {
+                    'type': 'missing_chemistry_file',
+                    'message': f'{executable} failed: Cannot find chemistry input file',
+                    'suggestion': 'Ensure Cantera mechanism file (.cti or .yaml) exists and path is correct in chemistryProperties'
+                }
+            elif 'format' in output.lower() and 'error' in output.lower():
+                return {
+                    'type': 'chemistry_format_error',
+                    'message': f'{executable} failed: Chemistry file format error',
+                    'suggestion': 'Check Cantera mechanism file format and ensure it contains required species and reactions'
+                }
+
+        elif executable == 'canteraMixture':
+            if 'mixture' in output.lower() and ('error' in output.lower() or 'failed' in output.lower()):
+                return {
+                    'type': 'mixture_error',
+                    'message': 'canteraMixture failed: Mixture definition error',
+                    'suggestion': 'Check thermophysicalProperties for correct mixture composition and thermodynamic data'
+                }
+
+        elif executable == 'canteraThermos':
+            if 'thermo' in output.lower() and ('error' in output.lower() or 'failed' in output.lower()):
+                return {
+                    'type': 'thermodynamics_error',
+                    'message': 'canteraThermos failed: Thermodynamics calculation error',
+                    'suggestion': 'Verify thermodynamic data in Cantera mechanism and check temperature ranges'
+                }
+
+        # Generic DeepFlame errors
+        if exit_code == 1:
+            return {
+                'type': 'general_error',
+                'message': f'{executable} failed: General error (exit code 1)',
+                'suggestion': 'Check DeepFlame error messages above for specific combustion or chemistry issues'
+            }
+        elif exit_code == 127:
+            return {
+                'type': 'command_not_found',
+                'message': f'Command not found: {executable}',
+                'suggestion': 'Verify DeepFlame installation and ensure both OpenFOAM and DeepFlame environments are properly sourced'
+            }
+        elif exit_code == 139:
+            return {
+                'type': 'segmentation_fault',
+                'message': f'{executable} crashed: Segmentation fault',
+                'suggestion': 'Check for memory issues, chemistry configuration problems, or corrupted input files'
+            }
+
+        # Default error
+        return {
+            'type': 'unknown_error',
+            'message': f'{executable} failed with exit code {exit_code}',
+            'suggestion': 'Review DeepFlame output above for combustion-specific error details'
+        }
+
+    except Exception:
+        return {
+            'type': 'analysis_error',
+            'message': f'Error analyzing command failure: {command}',
+            'suggestion': 'Check DeepFlame output manually for combustion and chemistry error details'
+        }
 
 def _get_deepflame_source_command() -> str:
     """Get the command to source OpenFOAM and DeepFlame environments."""

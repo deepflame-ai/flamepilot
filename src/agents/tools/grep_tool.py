@@ -55,7 +55,7 @@ def _resolve_and_validate_path(path: str) -> str:
     # Log external path access for security awareness
     project_root = os.getcwd()
     if not _is_path_contained(path, project_root):
-        print(f"Warning: Searching outside project directory: {path}")
+        print(f"\n   Warning: Searching outside project directory: {path}")
 
     return path
 

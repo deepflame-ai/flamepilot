@@ -74,18 +74,35 @@ def openfoam_bash(command: str, timeout: int, description: str) -> Dict[str, Any
         if len(combined_output) > MAX_OUTPUT_LENGTH:
             combined_output = combined_output[:MAX_OUTPUT_LENGTH] + "\n\n(Output was truncated due to length limit)"
 
-        # Determine status based on exit code
-        status = 'success' if result.returncode == 0 else 'error'
-
-        return {
-            'status': status,
-            'output': combined_output,
-            'metadata': {
-                'exit': result.returncode,
-                'description': description,
-                'truncated': len(result.stdout + result.stderr) > MAX_OUTPUT_LENGTH
+        # Determine status and provide enhanced error information
+        if result.returncode == 0:
+            status = 'success'
+            return {
+                'status': status,
+                'output': combined_output,
+                'metadata': {
+                    'exit': result.returncode,
+                    'description': description,
+                    'truncated': len(result.stdout + result.stderr) > MAX_OUTPUT_LENGTH
+                }
             }
-        }
+        else:
+            # Enhanced error handling for OpenFOAM commands
+            error_info = _analyze_openfoam_error(command, result.returncode, combined_output)
+            status = 'error'
+
+            return {
+                'status': status,
+                'output': combined_output,
+                'error_message': error_info['message'],
+                'metadata': {
+                    'exit': result.returncode,
+                    'description': description,
+                    'truncated': len(result.stdout + result.stderr) > MAX_OUTPUT_LENGTH,
+                    'error_type': error_info['type'],
+                    'suggestion': error_info['suggestion']
+                }
+            }
 
     except subprocess.TimeoutExpired:
         return {
@@ -183,6 +200,118 @@ def _is_contained(target: pathlib.Path, container: pathlib.Path) -> bool:
         return True
     except ValueError:
         return False
+
+def _analyze_openfoam_error(command: str, exit_code: int, output: str) -> Dict[str, str]:
+    """Analyze OpenFOAM command errors and provide helpful information."""
+    try:
+        parts = shlex.split(command)
+        if not parts:
+            return {
+                'type': 'unknown',
+                'message': f'Command failed with exit code {exit_code}',
+                'suggestion': 'Check command syntax and ensure OpenFOAM environment is properly sourced'
+            }
+
+        executable = parts[0]
+
+        # Common OpenFOAM error patterns
+        if 'blockMesh' in executable:
+            if 'Cannot find file' in output or 'No such file' in output:
+                return {
+                    'type': 'missing_file',
+                    'message': 'blockMesh failed: Cannot find blockMeshDict file',
+                    'suggestion': 'Create constant/polyMesh/blockMeshDict with geometry definition, or check file path'
+                }
+            elif 'inconsistent' in output.lower() or 'error' in output.lower():
+                return {
+                    'type': 'geometry_error',
+                    'message': 'blockMesh failed: Geometry definition error',
+                    'suggestion': 'Check blockMeshDict for correct vertices, blocks, and boundary definitions'
+                }
+
+        elif 'checkMesh' in executable:
+            if 'Cannot find file' in output:
+                return {
+                    'type': 'missing_mesh',
+                    'message': 'checkMesh failed: No mesh found',
+                    'suggestion': 'Generate mesh first with blockMesh or import existing mesh files'
+                }
+            elif 'Failed' in output:
+                return {
+                    'type': 'mesh_quality',
+                    'message': 'checkMesh failed: Mesh quality issues detected',
+                    'suggestion': 'Review mesh quality metrics, check for negative volumes or degenerate cells'
+                }
+
+        elif executable in ['simpleFoam', 'pimpleFoam', 'icoFoam', 'pisoFoam', 'reactingFoam']:
+            if 'Cannot find file' in output or 'No such file' in output:
+                return {
+                    'type': 'missing_case_files',
+                    'message': f'{executable} failed: Missing case files',
+                    'suggestion': 'Ensure system/controlDict, constant/polyMesh/, and 0/ directory exist'
+                }
+            elif 'divergence' in output.lower() or 'nan' in output.lower():
+                return {
+                    'type': 'solver_divergence',
+                    'message': f'{executable} failed: Solver divergence detected',
+                    'suggestion': 'Check boundary conditions, initial conditions, and solver settings. Try reducing time step or improving relaxation'
+                }
+            elif 'max iterations' in output.lower():
+                return {
+                    'type': 'convergence_failure',
+                    'message': f'{executable} failed: Convergence not reached',
+                    'suggestion': 'Increase maximum iterations, adjust convergence criteria, or improve initial guess'
+                }
+
+        elif 'decomposePar' in executable:
+            if 'cannot find' in output.lower():
+                return {
+                    'type': 'decomposition_error',
+                    'message': 'decomposePar failed: Cannot find decomposition configuration',
+                    'suggestion': 'Create system/decomposeParDict with decomposition method and number of processors'
+                }
+
+        elif 'reconstructPar' in executable:
+            if 'cannot find' in output.lower():
+                return {
+                    'type': 'reconstruction_error',
+                    'message': 'reconstructPar failed: Cannot find processor directories',
+                    'suggestion': 'Ensure processor* directories exist from decomposePar run'
+                }
+
+        # Generic OpenFOAM errors
+        if exit_code == 1:
+            return {
+                'type': 'general_error',
+                'message': f'{executable} failed: General error (exit code 1)',
+                'suggestion': 'Check OpenFOAM error messages above for specific issues'
+            }
+        elif exit_code == 127:
+            return {
+                'type': 'command_not_found',
+                'message': f'Command not found: {executable}',
+                'suggestion': 'Verify OpenFOAM installation and ensure environment is properly sourced'
+            }
+        elif exit_code == 139:
+            return {
+                'type': 'segmentation_fault',
+                'message': f'{executable} crashed: Segmentation fault',
+                'suggestion': 'Check for memory issues, invalid pointers, or corrupted input files'
+            }
+
+        # Default error
+        return {
+            'type': 'unknown_error',
+            'message': f'{executable} failed with exit code {exit_code}',
+            'suggestion': 'Review OpenFOAM output above for error details and check case setup'
+        }
+
+    except Exception:
+        return {
+            'type': 'analysis_error',
+            'message': f'Error analyzing command failure: {command}',
+            'suggestion': 'Check OpenFOAM output manually for error details'
+        }
 
 def _get_foam_source_command() -> str:
     """Get the command to source OpenFOAM environment."""

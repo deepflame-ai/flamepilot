@@ -27,6 +27,14 @@ DEFAULT_CONFIG = {
     },
     'tools': {
         'timeout': 120000
+    },
+    'cli': {
+        'streaming': {
+            'enable_response_streaming': True,
+            'chunk_display_delay': 0.0,
+            'enable_deduplication': True,
+            'deduplication_method': 'hash'
+        }
     }
 }
 

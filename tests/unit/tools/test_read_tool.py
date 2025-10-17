@@ -1,6 +1,7 @@
 import pytest
 import os
 import tempfile
+import json
 from src.agents.tools.read_tool import read
 
 def test_read_basic_file():
@@ -14,12 +15,14 @@ def test_read_basic_file():
         result = read(os.path.abspath(test_file), 0, 2000, skip_headers=False)
 
         assert result["status"] == "success"
-        assert "Line 1" in result["output"]
-        assert "Line 2" in result["output"]
-        assert "Line 3" in result["output"]
+        # Decode JSON-encoded content for testing
+        decoded_output = json.loads(result["output"])
+        assert "Line 1" in decoded_output
+        assert "Line 2" in decoded_output
+        assert "Line 3" in decoded_output
         assert result["title"] == test_file
-        assert "<file>" in result["output"]
-        assert "</file>" in result["output"]
+        assert "<file>" in decoded_output
+        assert "</file>" in decoded_output
 
     finally:
         if os.path.exists(test_file):
@@ -36,10 +39,12 @@ def test_read_file_with_offset():
         result = read(os.path.abspath(test_file), offset=5, limit=3, skip_headers=False)
 
         assert result["status"] == "success"
-        assert "Line 6" in result["output"]
-        assert "Line 7" in result["output"]
-        assert "Line 8" in result["output"]
-        assert "Line 5" not in result["output"]  # Should not contain offset line
+        # Decode JSON-encoded content for testing
+        decoded_output = json.loads(result["output"])
+        assert "Line 6" in decoded_output
+        assert "Line 7" in decoded_output
+        assert "Line 8" in decoded_output
+        assert "Line 5" not in decoded_output  # Should not contain offset line
 
     finally:
         if os.path.exists(test_file):
