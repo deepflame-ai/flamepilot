@@ -416,7 +416,61 @@ def main():
     """Main entry point for the CLI."""
     parser = argparse.ArgumentParser(prog="df-agent", description="DeepFlame Agent CLI")
     parser.add_argument("-dev", "--dev", action="store_true", help="Enable developer debug output")
+
+    # Add subcommands
+    subparsers = parser.add_subparsers(dest='command', help='Available commands')
+
+    # Auth subcommand
+    auth_parser = subparsers.add_parser('auth', help='Authentication commands')
+    auth_subparsers = auth_parser.add_subparsers(dest='auth_command', help='Auth subcommands')
+
+    # auth login
+    auth_subparsers.add_parser('login', help='Login to a model provider')
+
+    # auth list
+    auth_subparsers.add_parser('list', help='List configured providers')
+
+    # auth remove
+    remove_parser = auth_subparsers.add_parser('remove', help='Remove provider credentials')
+    remove_parser.add_argument('provider', help='Provider to remove')
+
+    # auth status
+    auth_subparsers.add_parser('status', help='Show authentication status')
+
+    # Model subcommand
+    model_parser = subparsers.add_parser('model', help='Model management commands')
+    model_subparsers = model_parser.add_subparsers(dest='model_command', help='Model subcommands')
+
+    # model list
+    model_subparsers.add_parser('list', help='List available models for configured providers')
+
+    # model switch
+    switch_parser = model_subparsers.add_parser('switch', help='Switch to a different model')
+    switch_parser.add_argument('model', help='Model name to switch to')
+
+    # model current
+    model_subparsers.add_parser('current', help='Show currently active model')
+
     args = parser.parse_args()
+
+    # Handle subcommands
+    if args.command == 'auth':
+        from .auth import handle_auth_command
+        handle_auth_command(args)
+        return
+
+    if args.command == 'model':
+        from .model import handle_model_command
+        handle_model_command(args)
+        return
+
+    # Default: run interactive CLI
+    # CRITICAL: Capture working directory at startup for security containment
+    working_directory = os.getcwd()
+    os.environ['AGENT_WORKING_DIR'] = working_directory
+
+    if args.dev:
+        print(f"Agent working directory: {working_directory}")
 
     cli = OpenFOAMCLI(dev_mode=args.dev)
     asyncio.run(cli.run())

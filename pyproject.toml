@@ -14,6 +14,8 @@ dependencies = [
     "google-adk",
     "python-dotenv",
     "pyyaml",
+    "cantera",
+    "litellm",
     "readline; sys_platform != 'win32'",
 ]
 

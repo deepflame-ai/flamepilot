@@ -98,7 +98,7 @@ class TestBashTool:
 
     def test_bash_allowed_commands_list(self):
         """Test that ALLOWED_COMMANDS contains expected commands."""
-        expected_commands = {'find', 'ls', 'll', 'pwd', 'head', 'tail', 'wc', 'file', 'stat', 'du', 'tree', 'python', 'python3', 'realpath'}
+        expected_commands = {'find', 'ls', 'll', 'pwd', 'head', 'tail', 'wc', 'file', 'stat', 'du', 'tree', 'python', 'python3', 'realpath', 'cp', 'mkdir'}
 
         assert ALLOWED_COMMANDS == expected_commands
 
@@ -176,3 +176,89 @@ class TestBashTool:
         result = _validate_realpath_command(["realpath"])
         assert result["valid"] is False
         assert "requires a path argument" in result["error"]
+
+    def test_validate_cp_command(self):
+        """Test cp command validation with working directory restrictions."""
+        from agents.tools.bash_tool import _validate_cp_command
+        import tempfile
+        import os
+
+        # Set up working directory environment
+        with tempfile.TemporaryDirectory() as temp_dir:
+            old_env = os.environ.get('AGENT_WORKING_DIR')
+            os.environ['AGENT_WORKING_DIR'] = temp_dir
+
+            try:
+                # Valid cp command within working directory
+                dest_path = os.path.join(temp_dir, "dest.txt")
+                result = _validate_cp_command(["cp", "/tmp/test.txt", dest_path])
+                assert result["valid"] is True
+
+                # Invalid cp command outside working directory
+                result = _validate_cp_command(["cp", "/tmp/test.txt", "/etc/dest.txt"])
+                assert result["valid"] is False
+                assert "must be within working directory" in result["error"]
+
+                # Invalid cp command - missing arguments
+                result = _validate_cp_command(["cp", "/tmp/test.txt"])
+                assert result["valid"] is False
+                assert "requires source and destination" in result["error"]
+
+                # Invalid cp command - dangerous file
+                # Create a mock executable file for testing
+                exe_file = os.path.join(temp_dir, "test.exe")
+                with open(exe_file, "w") as f:
+                    f.write("#!/bin/bash\necho test\n")
+                os.chmod(exe_file, 0o755)
+
+                result = _validate_cp_command(["cp", exe_file, os.path.join(temp_dir, "dest.exe")])
+                assert result["valid"] is False
+                assert "Cannot copy dangerous file type" in result["error"]
+
+            finally:
+                if old_env:
+                    os.environ['AGENT_WORKING_DIR'] = old_env
+                else:
+                    os.environ.pop('AGENT_WORKING_DIR', None)
+
+    def test_validate_mkdir_command(self):
+        """Test mkdir command validation with working directory restrictions."""
+        from agents.tools.bash_tool import _validate_mkdir_command
+        import tempfile
+        import os
+
+        # Set up working directory environment
+        with tempfile.TemporaryDirectory() as temp_dir:
+            old_env = os.environ.get('AGENT_WORKING_DIR')
+            os.environ['AGENT_WORKING_DIR'] = temp_dir
+
+            try:
+                # Valid mkdir command within working directory
+                dir_path = os.path.join(temp_dir, "test_dir")
+                result = _validate_mkdir_command(["mkdir", dir_path])
+                assert result["valid"] is True
+
+                # Invalid mkdir command outside working directory
+                result = _validate_mkdir_command(["mkdir", "/etc/test_dir"])
+                assert result["valid"] is False
+                assert "must be within working directory" in result["error"]
+
+                # Invalid mkdir command - missing arguments
+                result = _validate_mkdir_command(["mkdir"])
+                assert result["valid"] is False
+                assert "requires directory name" in result["error"]
+
+                # Invalid mkdir command - reserved directory name
+                result = _validate_mkdir_command(["mkdir", os.path.join(temp_dir, ".hidden")])
+                assert result["valid"] is False
+                assert "Cannot create directory with reserved name" in result["error"]
+
+                result = _validate_mkdir_command(["mkdir", os.path.join(temp_dir, "tmp")])
+                assert result["valid"] is False
+                assert "Cannot create directory with reserved name" in result["error"]
+
+            finally:
+                if old_env:
+                    os.environ['AGENT_WORKING_DIR'] = old_env
+                else:
+                    os.environ.pop('AGENT_WORKING_DIR', None)

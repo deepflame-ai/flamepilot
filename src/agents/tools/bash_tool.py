@@ -2,7 +2,8 @@ import subprocess
 import os
 import pathlib
 import shlex
-from typing import Dict, Any, List, Optional
+import logging
+from typing import Dict, Any, List, Optional, Tuple
 
 from config import load_config
 
@@ -10,11 +11,13 @@ MAX_OUTPUT_LENGTH = 30000
 DEFAULT_TIMEOUT = 120000  # 2 minutes
 MAX_TIMEOUT = 600000  # 10 minutes
 
-# Whitelist of allowed commands (read-only + Python with Cantera + path utilities)
+# Whitelist of allowed commands (read-only + Python with Cantera + limited write operations)
 ALLOWED_COMMANDS = {
     'find', 'ls', 'll', 'pwd', 'head', 'tail', 'wc', 'file', 'stat', 'du', 'tree',
     'python', 'python3',  # Added for Cantera chemical calculations
-    'realpath'  # Added for path resolution
+    'realpath',  # Added for path resolution
+    'cp',        # Added for case template copying (working directory only)
+    'mkdir',     # Added for case directory creation (working directory only)
 }
 
 def bash(command: str, timeout: int, description: str, require_absolute_paths: Optional[bool] = None) -> Dict[str, Any]:
@@ -51,6 +54,13 @@ def bash(command: str, timeout: int, description: str, require_absolute_paths: O
                 'metadata': {'description': description}
             }
 
+        # Extract executable for logging
+        try:
+            parts = shlex.split(command)
+            executable = parts[0] if parts else 'unknown'
+        except Exception:
+            executable = 'unknown'
+
         # Execute the command
         result = subprocess.run(
             command,
@@ -70,6 +80,10 @@ def bash(command: str, timeout: int, description: str, require_absolute_paths: O
 
         # Determine status based on exit code
         status = 'success' if result.returncode == 0 else 'error'
+
+        # Log successful write operations
+        if status == 'success' and executable in ['cp', 'mkdir']:
+            logging.info(f"Successfully executed write operation: {command}")
 
         return {
             'status': status,
@@ -108,6 +122,78 @@ def _extract_inline_python_code(parts: List[str]) -> Optional[str]:
         i += 1
     return None
 
+# Working directory containment utilities
+def _get_agent_working_directory() -> str:
+    """Get the working directory where agent was invoked."""
+    working_dir = os.environ.get('AGENT_WORKING_DIR')
+    if not working_dir:
+        # Fallback to current directory (should not happen in normal operation)
+        working_dir = os.getcwd()
+    return working_dir
+
+def _is_within_working_directory(path: str) -> bool:
+    """Check if path is within agent's working directory."""
+    working_dir = _get_agent_working_directory()
+    absolute_path = os.path.abspath(path)
+    return absolute_path.startswith(working_dir)
+
+def _validate_write_operation(command: str) -> Dict[str, Any]:
+    """Validate that write operations are contained to working directory."""
+
+    working_dir = _get_agent_working_directory()
+
+    # Extract all output/destination paths from command
+    output_paths = _extract_output_paths(command)
+
+    for path in output_paths:
+        absolute_path = os.path.abspath(path)
+
+        # PRIMARY SECURITY CHECK: Must be within working directory
+        if not absolute_path.startswith(working_dir):
+            return {
+                'valid': False,
+                'error': f'Write operation outside working directory not allowed. '
+                        f'Working directory: {working_dir}, Target: {path}'
+            }
+
+        # SECONDARY SAFETY: Prevent writing to problematic locations
+        if _is_problematic_path(absolute_path):
+            return {
+                'valid': False,
+                'error': f'Cannot write to protected path: {path}'
+            }
+
+    return {'valid': True}
+
+def _is_problematic_path(absolute_path: str) -> bool:
+    """Check for paths that should not be written to."""
+    path_parts = absolute_path.split(os.sep)
+
+    # Block hidden directories (except specific allowed ones)
+    if any(part.startswith('.') and part not in ['.deepflame_cases'] for part in path_parts):
+        return True
+
+    # Block system directories
+    system_dirs = ['bin', 'sbin', 'etc', 'var', 'usr', 'sys', 'proc', 'dev']
+    if any(part in system_dirs for part in path_parts):
+        return True
+
+    return False
+
+def _extract_output_paths(command: str) -> List[str]:
+    """Extract paths that will be written to from command."""
+    parts = shlex.split(command)
+    executable = parts[0]
+
+    if executable == 'cp':
+        # For cp: last argument is destination
+        return [parts[-1]]
+    elif executable == 'mkdir':
+        # For mkdir: all arguments are target directories
+        return parts[1:]
+
+    return []
+
 def _validate_command(command: str, enforce_absolute: bool = True) -> Dict[str, Any]:
     """Validate that the command is safe and allowed."""
     try:
@@ -144,6 +230,16 @@ def _validate_command(command: str, enforce_absolute: bool = True) -> Dict[str, 
         # Special handling for realpath command
         if executable == 'realpath':
             return _validate_realpath_command(parts)
+
+        # Special validation for write commands
+        if executable == 'cp':
+            cp_validation = _validate_cp_command(parts)
+            if not cp_validation['valid']:
+                return cp_validation
+        elif executable == 'mkdir':
+            mkdir_validation = _validate_mkdir_command(parts)
+            if not mkdir_validation['valid']:
+                return mkdir_validation
 
         # Validate absolute paths if required
         if enforce_absolute and executable not in ['python', 'python3', 'realpath']:
@@ -214,6 +310,101 @@ def _validate_realpath_command(parts: List[str]) -> Dict[str, Any]:
         return {'valid': True}
     except Exception as e:
         return {'valid': False, 'error': f'Invalid path for realpath: {str(e)}'}
+
+def _validate_cp_command(parts: List[str]) -> Dict[str, Any]:
+    """Validate cp command with working directory restrictions."""
+
+    if len(parts) < 3:
+        return {'valid': False, 'error': 'cp requires source and destination'}
+
+    # Parse arguments (handle flags)
+    source, dest = _parse_cp_arguments(parts)
+
+    if source is None or dest is None:
+        return {'valid': False, 'error': 'Could not parse cp source and destination'}
+
+    # Source validation: can read from anywhere (including project templates)
+    # No restrictions on source - agent can copy from project assets
+
+    # Destination validation: MUST be in working directory
+    if not _is_within_working_directory(dest):
+        working_dir = _get_agent_working_directory()
+        logging.warning(f"Blocked cp operation outside working directory. Source: {source}, Dest: {dest}, Working dir: {working_dir}")
+        return {
+            'valid': False,
+            'error': f'cp destination must be within working directory ({working_dir}): {dest}'
+        }
+
+    # Content safety: prevent copying dangerous files
+    if _is_dangerous_file(source):
+        logging.warning(f"Blocked copying dangerous file: {source}")
+        return {'valid': False, 'error': f'Cannot copy dangerous file type: {source}'}
+
+    logging.info(f"Validated cp operation: {source} -> {dest}")
+    return {'valid': True}
+
+def _validate_mkdir_command(parts: List[str]) -> Dict[str, Any]:
+    """Validate mkdir command with working directory restrictions."""
+
+    if len(parts) < 2:
+        return {'valid': False, 'error': 'mkdir requires directory name'}
+
+    target_dir = parts[-1]  # Last argument
+
+    if not _is_within_working_directory(target_dir):
+        working_dir = _get_agent_working_directory()
+        logging.warning(f"Blocked mkdir operation outside working directory. Target: {target_dir}, Working dir: {working_dir}")
+        return {
+            'valid': False,
+            'error': f'mkdir target must be within working directory ({working_dir}): {target_dir}'
+        }
+
+    # Prevent creating problematic directory names
+    dirname = os.path.basename(target_dir)
+    if dirname.startswith('.') or dirname in ['tmp', 'temp', 'cache']:
+        logging.warning(f"Blocked mkdir with reserved directory name: {dirname}")
+        return {'valid': False, 'error': f'Cannot create directory with reserved name: {dirname}'}
+
+    logging.info(f"Validated mkdir operation: {target_dir}")
+    return {'valid': True}
+
+def _is_dangerous_file(filepath: str) -> bool:
+    """Check if file type is dangerous to copy."""
+    if not os.path.exists(filepath):
+        return False  # Let the command fail naturally
+
+    # Check file extension
+    dangerous_extensions = {'.exe', '.bat', '.cmd', '.com', '.pif', '.scr', '.vbs', '.jar'}
+    _, ext = os.path.splitext(filepath.lower())
+    if ext in dangerous_extensions:
+        return True
+
+    # Check if executable (on Unix-like systems)
+    if os.access(filepath, os.X_OK) and not os.path.isdir(filepath):
+        return True
+
+    return False
+
+def _parse_cp_arguments(parts: List[str]) -> Tuple[Optional[str], Optional[str]]:
+    """Parse cp command arguments, handling flags."""
+    source = None
+    dest = None
+
+    i = 1  # Skip executable
+    while i < len(parts):
+        part = parts[i]
+        if part.startswith('-'):
+            # Skip flags (like -r for recursive)
+            i += 1
+            continue
+        elif source is None:
+            source = part
+        else:
+            dest = part
+            break
+        i += 1
+
+    return source, dest
 
 def _validate_absolute_paths(command: str) -> Dict[str, Any]:
     """Validate that file paths in command are absolute."""

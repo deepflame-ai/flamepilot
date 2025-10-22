@@ -1,0 +1,23 @@
+cli:
+  streaming:
+    chunk_display_delay: 0.0
+    deduplication_method: hash
+    enable_deduplication: true
+    enable_response_streaming: true
+deepflame:
+  bashrc_path: /home/xk/Software/1_Deepflame/dfv1.3_0102/deepflame-dev/bashrc
+  bins:
+  - /home/xk/Software/1_Deepflame/dfv1.3_0102/deepflame-dev/platforms/linux64GccDPInt32Opt/bin
+model:
+  name: deepseek-chat
+  provider: deepseek
+model:
+  name: gpt-5
+  provider: azure
+openfoam:
+  bashrc_path: /opt/openfoam7/etc/bashrc
+  bins:
+  - /opt/openfoam7/bin
+  - /opt/openfoam7/platforms/linux64GccDPInt32Opt/bin
+tools:
+  timeout: 120000
