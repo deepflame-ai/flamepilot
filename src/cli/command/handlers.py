@@ -4,7 +4,7 @@ import readline
 from pathlib import Path
 from typing import Dict, List, Any
 
-from .commands import (
+from .registry import (
     HelpCommand, AgentsCommand, StatusCommand, HistoryCommand, ClearCommand,
     SessionsCommand, FilesCommand, ContextCommand, ClearContextCommand, StreamingCommand
 )

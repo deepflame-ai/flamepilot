@@ -6,7 +6,8 @@ Tests for response chunk deduplication in streaming.
 import pytest
 import asyncio
 from unittest.mock import MagicMock, patch
-from src.cli.agent_integration import call_agent_async_streaming, StreamingEvent
+from src.cli.agent_integration import call_agent_async_streaming
+from src.core.streaming.events import StreamingEvent
 
 
 class MockEventGenerator:

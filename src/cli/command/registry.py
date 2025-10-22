@@ -3,8 +3,8 @@
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from .command_handlers import CommandHandlers
-    from .cli import OpenFOAMCLI
+    from .handlers import CommandHandlers
+    from ..core.cli import OpenFOAMCLI
 
 
 class Command:

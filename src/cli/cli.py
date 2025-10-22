@@ -1,116 +1,107 @@
-"""Refactored Interactive CLI interface for OpenFOAM Agent Team."""
+"""Simplified CLI interface for DeepFlame Agent System.
+
+This module provides a clean command-line interface that focuses on
+user interaction and delegates business logic to core modules.
+"""
 
 import sys
 import os
 import asyncio
-import time
 import argparse
 from pathlib import Path
-from typing import List
 
 # Add src directory to path for imports during development
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 
-# Import agent classes and create instances for CLI
 from dotenv import load_dotenv
 load_dotenv()
 
 from google.adk.runners import Runner
 
-from .agent_integration import call_agent_async, call_agent_async_streaming, get_session_service
-from config import load_config
+from .agent_integration import (
+    call_agent_async, call_agent_async_streaming, get_session_service,
+    get_available_agents, get_agent_objects
+)
+from config.loader import load_config
 
 from agents.agent import root_agent
-
-def get_available_agents():
-    """Get available agents - now only contains the root agent."""
-    return {"openfoam_agent": "Agent system focused on combustion CFD using OpenFOAM"}
-
-def get_agent_objects():
-    """Get agent objects mapping - now only contains the root agent."""
-    return {"openfoam_agent": root_agent}
-from .session_manager import SessionManager
-from .file_manager import FileManager
-from .cli_utils import CLIUtils, create_completer
-from .command_handlers import CommandHandlers
 from agents.tools.todo_state import session_todos
 
+# CLI components
+from .session.manager import SessionManager
+from .file.manager import FileManager
+from .util.helpers import CLIUtils, create_completer
+from .command.handlers import CommandHandlers
+
+# Agent imports
+from agents.agent import root_agent
+from agents.tools.todo_state import session_todos
 
 class OpenFOAMCLI:
-    """Interactive command-line interface for OpenFOAM Agent Team."""
+    """Simplified command-line interface for DeepFlame Agent System.
 
-    def __init__(self, session_manager=None, file_manager=None, cli_utils=None, command_handlers=None, streaming_enabled=True, response_streaming_enabled=None, dev_mode: bool = False):
-        self.current_agent = "openfoam_agent"
-        self.available_agents = get_available_agents()
-        self.agent_objects = get_agent_objects()
+    This class focuses on user interface and routing, delegating business logic
+    to appropriate core modules.
+    """
+
+    def __init__(self, dev_mode: bool = False):
+        self.dev_mode = dev_mode
         self.running = True
-        self.session_id = "cli_session_001"
+
+        # Initialize CLI components
         self.sessions_dir = Path.home() / ".openfoam_sessions"
         self.history_file = Path.home() / ".openfoam_cli_history"
-        self.streaming_enabled = streaming_enabled
+
+        self.session_manager = SessionManager(self.sessions_dir)
+        self.file_manager = FileManager()
+
+        # Get available agents
+        self.available_agents = get_available_agents()
+        self.agent_objects = get_agent_objects()
+        self.current_agent = "openfoam_agent"
+        self.session_id = "cli_session_001"
 
         # Load streaming configuration
         config = load_config()
         cli_config = config.get('cli', {}).get('streaming', {})
-        self.response_streaming_enabled = response_streaming_enabled if response_streaming_enabled is not None else cli_config.get('enable_response_streaming', True)
+        self.streaming_enabled = True
+        self.response_streaming_enabled = cli_config.get('enable_response_streaming', True)
         self.chunk_display_delay = cli_config.get('chunk_display_delay', 0.0)
-        self.dev_mode = dev_mode
 
-        # Initialize components (dependency injection with defaults)
-        self.initialize_components(session_manager, file_manager, cli_utils, command_handlers)
-
-    def initialize_components(self, session_manager=None, file_manager=None, cli_utils=None, command_handlers=None):
-        """Initialize managers, completer, and handlers."""
-        self.session_manager = session_manager or SessionManager(self.sessions_dir)
-        self.file_manager = file_manager or FileManager()
-
+        # Setup CLI utilities
         self.completer_func = create_completer(
             list(self.available_agents.keys()),
             self.session_manager.list_sessions
         )
-        self.cli_utils = cli_utils or CLIUtils(self.history_file, self.completer_func)
-        self.command_handlers = command_handlers or CommandHandlers(
+        self.cli_utils = CLIUtils(self.history_file, self.completer_func)
+        self.command_handlers = CommandHandlers(
             self.available_agents, self.session_manager, self.file_manager, self.cli_utils
         )
+
+        # Initialize session components
+        self.runner = None
+        self.USER_ID = "test_user"
+        self.APP_NAME = "DeepFlame Agent CLI"
 
     async def initialize_session(self):
         """Initialize the session for the CLI."""
         self.cli_utils.setup_readline()
 
-        APP_NAME = "DeepFlame Agent CLI"
-        USER_ID = "test_user"
-
-        self.APP_NAME = APP_NAME
-        self.USER_ID = USER_ID
-
-        session_service = get_session_service()
-        self.new_session = await session_service.create_session(
-            app_name=APP_NAME,
-            user_id=USER_ID,
-            session_id=self.session_id,
-        )
-
-        self.runner = Runner(
-            agent=self.agent_objects["openfoam_agent"],  # Start with root agent
-            app_name=APP_NAME,
-            session_service=session_service,
-        )
-
-        # Try to load session state
-        session_data = self.session_manager.load_session_state(self.session_id)
         # Display ASCII art banner
         print(r"""
- ______   _______  _______  _______  _______  ___      _______  __   __  _______ 
-|      | |       ||       ||       ||       ||   |    |   _   ||  |_|  ||       |
-|  _    ||    ___||    ___||    _  ||    ___||   |    |  |_|  ||       ||    ___|
-| | |   ||   |___ |   |___ |   |_| ||   |___ |   |    |       ||       ||   |___ 
-| |_|   ||    ___||    ___||    ___||    ___||   |___ |       ||       ||    ___|
-|       ||   |___ |   |___ |   |    |   |    |       ||   _   || ||_|| ||   |___ 
-|______| |_______||_______||___|    |___|    |_______||__| |__||_|   |_||_______|
+  ______   _______  _______  _______  _______  ___      _______  __   __  _______
+ |      | |       ||       ||       ||       ||   |    |   _   ||  |_|  ||       |
+ |  _    ||    ___||    ___||    _  ||    ___||   |    |  |_|  ||       ||    ___|
+ | | |   ||   |___ |   |___ |   |_| ||   |___ |   |    |       ||       ||   |___
+ | |_|   ||    ___||    ___||    ___||    ___||   |___ |       ||       ||    ___|
+ |       ||   |___ |   |___ |   |    |   |    |       ||   _   || ||_|| ||   |___
+ |______| |_______||_______||___|    |___|    |_______||__| |__||_|   |_||_______|
 
-                        DeepFlame CFD Agent System v1.0
+                         DeepFlame CFD Agent System v1.0
         """)
 
+        # Load session state if exists
+        session_data = self.session_manager.load_session_state(self.session_id)
         if session_data:
             self.current_agent = session_data.get("current_agent", "openfoam_agent")
             # Load todos
@@ -124,6 +115,20 @@ class OpenFOAMCLI:
 
         print("Type '/help' for available commands, 'exit' or 'quit' to quit")
         print("Use ↑/↓ arrows for command history, Tab for command completion\n")
+
+        # Initialize runner
+        session_service = get_session_service()
+        self.new_session = await session_service.create_session(
+            app_name=self.APP_NAME,
+            user_id=self.USER_ID,
+            session_id=self.session_id,
+        )
+
+        self.runner = Runner(
+            agent=self.agent_objects["openfoam_agent"],
+            app_name=self.APP_NAME,
+            session_service=session_service,
+        )
 
     def _save_session_state(self):
         """Save current session state."""
@@ -180,9 +185,12 @@ class OpenFOAMCLI:
 
     async def handle_agent_query(self, user_input: str) -> str:
         """Handle agent query inputs."""
+        if not self.runner:
+            return "Error: Session not initialized. Please restart the CLI."
+
         try:
-            # Check and display current todos at the start of conversation
-            await self._check_and_display_todos()
+            # TODO: Check and display current todos at the start of conversation
+            # await self._check_and_display_todos()
 
             agent = self.agent_objects[self.current_agent]
             context = user_input
@@ -201,14 +209,12 @@ class OpenFOAMCLI:
                             await self.display_streaming_event(event)
                             if event.type == 'final_response':
                                 response_parts.append(event.data.get('text', ''))
-                        # return f"Agent '{self.current_agent}' response:\n{''.join(response_parts)}"
                         return ""
                     except Exception as e:
                         return f"Error calling agent '{self.current_agent}': {e}"
             else:
                 # Use legacy batch mode
                 response = await call_agent_async(self.runner, self.USER_ID, self.session_id, context)
-                # return f"Agent '{self.current_agent}' response:\n{response}"
                 return ""
         except Exception as e:
             return f"Error calling agent '{self.current_agent}': {e}"
@@ -280,8 +286,9 @@ class OpenFOAMCLI:
 
 
         elif event_type == 'iteration_start':
-            if hasattr(event, 'iteration') and event.iteration > 0:
-                print(f"\n🔄 [ITERATION {event.iteration}] Analyzing...")
+            iteration = data.get('iteration', 0)
+            if iteration > 0:
+                print(f"\n🔄 [ITERATION {iteration}] Analyzing...")
 
         elif event_type == 'response_chunk':
             # Display response chunks immediately for real-time feedback
@@ -333,31 +340,9 @@ class OpenFOAMCLI:
         else:
             return "2-5s"
 
-    async def _check_and_display_todos(self) -> None:
-        """Automatically check and display current todos at conversation start."""
-        try:
-            # Import todoread dynamically to avoid import issues
-            import sys
-            import os
-            src_path = os.path.join(os.path.dirname(__file__), '..')
-            if src_path not in sys.path:
-                sys.path.insert(0, src_path)
-
-            from ..agents.tools.todo_tools import todoread
-            from .agent_integration import _format_todo_list
-
-            # Call todoread to get current todos
-            todo_result = todoread(self.session_id)
-
-            if todo_result and 'data' in todo_result:
-                todos = todo_result['data'].get('metadata', {}).get('todos', [])
-                if todos:
-                    print(f"\n📋 Current Session Todos:")
-                    print(_format_todo_list(todos))
-                    print()
-        except Exception as e:
-            # Don't fail the conversation if todo check fails, just continue silently
-            pass
+    # TODO: Implement todo checking
+    # async def _check_and_display_todos(self) -> None:
+    #     """Automatically check and display current todos at conversation start."""
 
     def _display_formatted_error(self, error: str) -> None:
         """Format and display error details with proper indentation and line wrapping."""
@@ -455,12 +440,12 @@ def main():
 
     # Handle subcommands
     if args.command == 'auth':
-        from .auth import handle_auth_command
+        from .auth.manager import handle_auth_command
         handle_auth_command(args)
         return
 
     if args.command == 'model':
-        from .model import handle_model_command
+        from .model.manager import handle_model_command
         handle_model_command(args)
         return
 

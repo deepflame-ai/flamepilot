@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 import yaml
 
-from src.cli.auth import AuthManager
+from src.cli.auth.manager import AuthManager
 
 
 class TestAuthManager:
@@ -29,7 +29,7 @@ class TestAuthManager:
         mock_config = {
             'model': {'provider': 'deepseek', 'name': 'deepseek-chat'}
         }
-        monkeypatch.setattr('src.cli.auth.load_config', lambda: mock_config)
+        monkeypatch.setattr('src.cli.auth.manager.load_config', lambda: mock_config)
         return manager
 
     def test_get_available_providers(self, auth_manager):
@@ -109,8 +109,8 @@ class TestAuthManager:
         config_file = temp_dir / 'config.yaml'
         config_file.write_text('model:\n  provider: deepseek\n  name: deepseek-chat\n')
 
-        with patch('src.cli.auth.CONFIG_FILE', str(config_file)):
-            with patch('src.cli.auth.load_config') as mock_load:
+        with patch('src.cli.auth.manager.CONFIG_FILE', str(config_file)):
+            with patch('src.cli.auth.manager.load_config') as mock_load:
                 mock_load.return_value = {'model': {'provider': 'deepseek', 'name': 'deepseek-chat'}}
 
                 # This would normally be interactive, but we'll mock it

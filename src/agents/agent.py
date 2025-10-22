@@ -79,3 +79,8 @@ root_agent = Agent(
     instruction=prompt.ROOT_AGENT_INSTR,
     tools=[todowrite, todoread, read, grep, glob, list, edit, write, bash, openfoam_bash, deepflame_bash, list_openfoam_utils, list_deepflame_utils],
 )
+
+# Agent registry for dynamic discovery
+AGENT_REGISTRY = {
+    "openfoam_agent": root_agent
+}

@@ -9,7 +9,7 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from config import load_config, CONFIG_FILE
-from .auth import AuthManager
+from ..auth.manager import AuthManager
 
 
 class ModelManager:

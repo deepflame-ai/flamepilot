@@ -6,7 +6,8 @@ import pytest
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from cli.agent_integration import call_agent_async_streaming, EventType
+from src.cli.agent_integration import call_agent_async_streaming
+from src.core.streaming.events import EventType
 
 
 class TestResponseStreaming:

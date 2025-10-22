@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 import yaml
 
-from src.cli.model import ModelManager
+from src.cli.model.manager import ModelManager
 
 
 class TestModelManager:
@@ -97,7 +97,7 @@ class TestModelManager:
         assert any("Azure OpenAI" in call for call in calls)
         assert any("gpt-5" in call for call in calls)
 
-    @patch('src.cli.model.CONFIG_FILE', '/tmp/test_config.yaml')
+    @patch('src.cli.model.manager.CONFIG_FILE', '/tmp/test_config.yaml')
     @patch('builtins.print')
     def test_handle_switch_valid_model(self, mock_print, model_manager):
         """Test handle_switch with valid model."""
@@ -106,7 +106,7 @@ class TestModelManager:
         config_path.parent.mkdir(parents=True, exist_ok=True)
         config_path.write_text('model:\n  provider: deepseek\n  name: deepseek-chat\n')
 
-        with patch('src.cli.model.CONFIG_FILE', str(config_path)):
+        with patch('src.cli.model.manager.CONFIG_FILE', str(config_path)):
             model_manager.handle_switch('deepseek-coder')
 
         # Check that config was updated
