@@ -15,22 +15,8 @@ EventType = Literal[
     'tool_call_start', 'tool_call_complete', 'tool_call_progress',
     'iteration_start', 'iteration_complete', 'delegation_start',
     'delegation_complete', 'error', 'response_chunk', 'final_response',
-    'system_status', 'performance_update', 'validation_error'
+    'agent_response', 'todo_update', 'system_status', 'performance_update', 'validation_error'
 ]
-
-
-class EventMetadata(BaseModel):
-    """Metadata associated with streaming events."""
-    timestamp: datetime = Field(default_factory=datetime.now)
-    session_id: Optional[str] = None
-    user_id: Optional[str] = None
-    agent_name: Optional[str] = None
-    event_id: Optional[str] = None
-    correlation_id: Optional[str] = None
-    source: str = "agent"  # "agent", "tool", "system", "user"
-    version: str = "1.0"
-
-
 
 
 
@@ -45,17 +31,7 @@ class StreamingEvent(Event):
     streaming_data: Optional[Dict[str, Any]] = None
     iteration: int = 0
 
-    # Enhanced metadata fields
-    event_category: str = Field(default="agent_execution", description="Category for event organization")
-    performance_metrics: Optional[Dict[str, Any]] = Field(default=None, description="Performance data like timing, memory usage")
-    error_context: Optional[Dict[str, Any]] = Field(default=None, description="Error details and recovery suggestions")
-    event_chain: Optional[List[str]] = Field(default=None, description="Chain of related event IDs for tracing")
-    tool_metadata: Optional[Dict[str, Any]] = Field(default=None, description="Tool-specific metadata and configuration")
-
-    # Additional fields for enhanced functionality
-    priority: int = Field(default=0, description="Event priority (higher = more important)")
-    retry_count: int = Field(default=0, description="Number of retry attempts")
-    ttl_seconds: Optional[int] = Field(default=None, description="Time-to-live in seconds")
+    # Tool metadata extracted from ADK content via computed properties
 
     @classmethod
     def from_event(
@@ -63,36 +39,21 @@ class StreamingEvent(Event):
         event: Event,
         streaming_type: EventType,
         streaming_data: Optional[Dict[str, Any]] = None,
-        iteration: int = 0,
-        event_category: str = "agent_execution",
-        performance_metrics: Optional[Dict[str, Any]] = None,
-        error_context: Optional[Dict[str, Any]] = None,
-        event_chain: Optional[List[str]] = None,
-        tool_metadata: Optional[Dict[str, Any]] = None,
-        priority: int = 0
+        iteration: int = 0
     ) -> 'StreamingEvent':
         """Create a StreamingEvent from an existing Google ADK Event object.
 
-        Copies all Event fields (author, content, etc.) and adds streaming-specific fields
-        with enhanced metadata for richer content handling.
+        Copies all Event fields (author, content, etc.) and adds streaming-specific fields.
         """
         # Create dict of all Event fields to copy
         event_data = event.model_dump()
 
-        # Add streaming-specific fields with enhanced metadata
+        # Add streaming-specific fields
         event_data.update({
             'streaming_type': streaming_type,
             'streaming_data': streaming_data,
-            'iteration': iteration,
-            'event_category': event_category,
-            'performance_metrics': performance_metrics,
-            'error_context': error_context,
-            'event_chain': event_chain,
-            'tool_metadata': tool_metadata,
-            'priority': priority
+            'iteration': iteration
         })
-
-        # Event data is already populated from event.model_dump()
 
         return cls(**event_data)
 
@@ -120,7 +81,6 @@ class StreamingEvent(Event):
             streaming_type='tool_call_start',
             streaming_data=streaming_data,
             iteration=iteration,
-            event_category='tool_execution',
             **kwargs
         )
 
@@ -151,7 +111,6 @@ class StreamingEvent(Event):
         return cls(
             streaming_type='tool_call_complete',
             streaming_data=streaming_data,
-            event_category='tool_execution',
             **kwargs
         )
 
@@ -174,7 +133,6 @@ class StreamingEvent(Event):
             streaming_type='iteration_start',
             streaming_data=streaming_data,
             iteration=iteration,
-            event_category='agent_execution',
             **kwargs
         )
 
@@ -182,15 +140,13 @@ class StreamingEvent(Event):
     def create_error_event(
         cls,
         error_message: str,
-        error_type: str = "execution_error",
+        error_code: str = "EXECUTION_ERROR",
         recoverable: bool = False,
         suggested_action: Optional[str] = None,
         **kwargs
     ) -> 'StreamingEvent':
-        """Create an error event."""
+        """Create an error event using ADK error fields."""
         streaming_data = {
-            'error_message': error_message,
-            'error_type': error_type,
             'recoverable': recoverable
         }
 
@@ -200,7 +156,8 @@ class StreamingEvent(Event):
         return cls(
             streaming_type='error',
             streaming_data=streaming_data,
-            event_category='error',
+            error_code=error_code,
+            error_message=error_message,
             **kwargs
         )
 
@@ -220,7 +177,6 @@ class StreamingEvent(Event):
         return cls(
             streaming_type='response_chunk',
             streaming_data=streaming_data,
-            event_category='response',
             **kwargs
         )
 
@@ -244,6 +200,49 @@ class StreamingEvent(Event):
             return text_content
         return {}
 
+    # Computed properties for tool metadata extraction from ADK content
+    @property
+    def tool_name(self) -> Optional[str]:
+        """Extract tool name from ADK Event content."""
+        if self.content and self.content.parts:
+            for part in self.content.parts:
+                if part.function_call:
+                    return part.function_call.name
+                elif part.function_response:
+                    return part.function_response.name
+        return None
+
+    @property
+    def call_id(self) -> Optional[str]:
+        """Extract call ID from ADK Event content."""
+        if self.content and self.content.parts:
+            for part in self.content.parts:
+                if part.function_call:
+                    return part.function_call.id
+                elif part.function_response:
+                    return part.function_response.id
+        return None
+
+    @property
+    def tool_args(self) -> Optional[Dict[str, Any]]:
+        """Extract tool arguments from function calls."""
+        if self.content and self.content.parts:
+            for part in self.content.parts:
+                if part.function_call and part.function_call.args:
+                    return part.function_call.args
+        return None
+
+    @property
+    def tool_response_data(self) -> Optional[Dict[str, Any]]:
+        """Extract tool response data from function responses."""
+        if self.content and self.content.parts:
+            for part in self.content.parts:
+                if part.function_response and part.function_response.response:
+                    return part.function_response.response
+        return None
+
+
+
     def __getitem__(self, key: str):
         """Make it dict-like for backward compatibility."""
         if key == 'type':
@@ -266,14 +265,7 @@ class StreamingEvent(Event):
             return True
         return hasattr(self, key)
 
-    def is_expired(self) -> bool:
-        """Check if event has expired based on TTL."""
-        if self.ttl_seconds is None:
-            return False
 
-        # This would need actual timestamp comparison in a real implementation
-        # For now, just return False
-        return False
 
     def get_summary(self) -> str:
         """Get a human-readable summary of the event."""
@@ -342,9 +334,7 @@ class EventProcessor:
                 # Check for potentially problematic data
                 self._validate_data_structure(event.streaming_data, warnings)
 
-        # Validate metadata
-        if event.performance_metrics:
-            self._validate_performance_metrics(event.performance_metrics, warnings)
+
 
         return EventValidationResult(
             is_valid=len(errors) == 0,
@@ -369,29 +359,18 @@ class EventProcessor:
 
         check_nesting(data)
 
-    def _validate_performance_metrics(self, metrics: Dict[str, Any], warnings: List[str]):
-        """Validate performance metrics structure."""
-        expected_keys = {'execution_time', 'memory_usage', 'cpu_usage', 'network_calls'}
-        for key in metrics.keys():
-            if key not in expected_keys:
-                warnings.append(f"Unknown performance metric: {key}")
+
 
     def filter_events(
         self,
         events: List[StreamingEvent],
-        event_types: Optional[List[EventType]] = None,
-        categories: Optional[List[str]] = None,
-        min_priority: int = 0
+        event_types: Optional[List[EventType]] = None
     ) -> List[StreamingEvent]:
         """Filter events based on criteria."""
         filtered = []
 
         for event in events:
             if event_types and event.streaming_type not in event_types:
-                continue
-            if categories and event.event_category not in categories:
-                continue
-            if event.priority < min_priority:
                 continue
             filtered.append(event)
 
@@ -427,7 +406,6 @@ def validate_event(event: StreamingEvent) -> EventValidationResult:
 
 __all__ = [
     "EventType",
-    "EventMetadata",
     "StreamingEvent",
     "EventValidationResult",
     "EventProcessor",

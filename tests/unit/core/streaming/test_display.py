@@ -76,9 +76,9 @@ class TestEventDisplay:
         # Mock event
         mock_event = MagicMock()
         mock_event.streaming_type = 'error'
-        mock_event.streaming_data = {
-            'message': 'Test error occurred'
-        }
+        mock_event.streaming_data = {}
+        mock_event.error_message = 'Test error occurred'
+        mock_event.error_code = 'TEST_ERROR'
 
         display.display_event(mock_event)
 

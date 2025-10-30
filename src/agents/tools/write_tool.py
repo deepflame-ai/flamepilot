@@ -4,6 +4,8 @@ import difflib
 import py_compile
 from typing import Dict, Any
 
+from src.types.common import is_contained
+
 def write(filePath: str, content: str) -> Dict[str, Any]:
     """Write content to a file, overwriting if it exists.
 
@@ -20,7 +22,7 @@ def write(filePath: str, content: str) -> Dict[str, Any]:
 
         # Check if path is within project
         project_root = pathlib.Path.cwd()
-        if not _is_contained(full_path, project_root):
+        if not is_contained(full_path, project_root):
             print("\n   Warning: Writing file outside project directory: {}".format(full_path))
 
         # Check if file exists
@@ -87,10 +89,3 @@ def write(filePath: str, content: str) -> Dict[str, Any]:
             'error_message': 'Error writing file: {}'.format(str(e))
         }
 
-def _is_contained(target, container):
-    """Check if target path is within container path."""
-    try:
-        target.relative_to(container)
-        return True
-    except ValueError:
-        return False

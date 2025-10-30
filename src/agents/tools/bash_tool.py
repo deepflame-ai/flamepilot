@@ -6,6 +6,7 @@ import logging
 from typing import Dict, Any, List, Optional, Tuple
 
 from config import load_config
+from src.types.common import is_contained
 
 MAX_OUTPUT_LENGTH = 30000
 DEFAULT_TIMEOUT = 120000  # 2 minutes
@@ -273,7 +274,7 @@ def _validate_paths(command: str) -> bool:
             # Try to resolve as path
             try:
                 path = pathlib.Path(part).resolve()
-                if path.exists() and not _is_contained(path, project_root):
+                if path.exists() and not is_contained(path, project_root):
                     return False
             except Exception:
                 # Not a valid path, skip
@@ -281,14 +282,6 @@ def _validate_paths(command: str) -> bool:
 
         return True
     except Exception:
-        return False
-
-def _is_contained(target: pathlib.Path, container: pathlib.Path) -> bool:
-    """Check if target path is within container path."""
-    try:
-        target.relative_to(container)
-        return True
-    except ValueError:
         return False
 
 def _validate_realpath_command(parts: List[str]) -> Dict[str, Any]:
@@ -301,7 +294,7 @@ def _validate_realpath_command(parts: List[str]) -> Dict[str, Any]:
         path = pathlib.Path(path_arg).resolve()
         project_root = pathlib.Path.cwd()
 
-        if not _is_contained(path, project_root):
+        if not is_contained(path, project_root):
             return {
                 'valid': False,
                 'error': f'Path outside project directory: {path}'
@@ -474,7 +467,7 @@ def _validate_python_script(script_path: str) -> Dict[str, Any]:
             return {'valid': False, 'error': f'Path is not a file: {script_path}'}
 
         # Check if script is within project directory
-        if not _is_contained(script_path_obj, project_root):
+        if not is_contained(script_path_obj, project_root):
             return {'valid': False, 'error': f'Python script must be within project directory: {script_path}'}
 
         # Check Cantera availability

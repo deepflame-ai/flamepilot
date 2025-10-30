@@ -6,22 +6,108 @@ including CLI output, progress indicators, and status updates.
 
 import sys
 import time
-from typing import Any, Dict, Optional, Callable
+import shutil
+from typing import Any, Dict, Optional, Callable, Union
 from datetime import datetime
 
 from .events import StreamingEvent, EventType
 
+# Rich imports - optional for graceful fallback
+try:
+    from rich.console import Console as RichConsole
+    from rich.panel import Panel as RichPanel
+    from rich.table import Table as RichTable
+    from rich.text import Text as RichText
+    RICH_AVAILABLE = True
+except ImportError:
+    RichConsole = None
+    RichPanel = None
+    RichTable = None
+    RichText = None
+    RICH_AVAILABLE = False
+
 
 class EventDisplay:
-    """Handles display and formatting of streaming events."""
+    """Handles display and formatting of streaming events with responsive design."""
 
-    def __init__(self, output_stream=None, show_timestamps: bool = False, dev_mode: bool = False):
+    def __init__(self, output_stream=None, show_timestamps: bool = False, dev_mode: bool = False, use_rich: bool = True):
         self.output_stream = output_stream or sys.stdout
         self.show_timestamps = show_timestamps
         self.dev_mode = dev_mode
+        self.use_rich = use_rich and RICH_AVAILABLE
         self.last_tool_status = {}  # Track tool execution status
         self.spinner_chars = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
         self.spinner_index = 0
+
+        # Initialize Rich console if available
+        if self.use_rich and RichConsole:
+            self.console = RichConsole(file=self.output_stream)
+        else:
+            self.console = None
+
+        # Terminal size tracking
+        self._terminal_width = self._get_terminal_width()
+        self._terminal_height = self._get_terminal_height()
+
+    def _get_terminal_width(self) -> int:
+        """Get current terminal width."""
+        try:
+            return shutil.get_terminal_size().columns
+        except (OSError, AttributeError):
+            return 80  # Default fallback
+
+    def _get_terminal_height(self) -> int:
+        """Get current terminal height."""
+        try:
+            return shutil.get_terminal_size().lines
+        except (OSError, AttributeError):
+            return 24  # Default fallback
+
+    def _get_responsive_panel_width(self, max_width_percent: float = 0.9) -> int:
+        """Calculate responsive panel width based on terminal size."""
+        return max(60, int(self._terminal_width * max_width_percent))
+
+    def _should_use_compact_layout(self) -> bool:
+        """Determine if we should use compact layout for small terminals."""
+        return self._terminal_width < 100
+
+    def _create_responsive_panel(self, content: Any, title: str = "", **kwargs) -> Any:
+        """Create a panel that adapts to terminal size."""
+        if not self.use_rich or not RichPanel:
+            # Fallback to plain text
+            return f"\n{'='*50}\n{title}\n{'='*50}\n{content}\n{'='*50}"
+
+        width = self._get_responsive_panel_width()
+
+        # Adjust padding based on terminal size
+        padding = (1, 2) if self._terminal_width > 80 else (0, 1)
+
+        return RichPanel(
+            content,
+            title=title,
+            title_align="left",
+            border_style="white",
+            padding=padding,
+            width=width,
+            style="black on white",
+            **kwargs
+        )
+
+    def _create_compact_panel(self, content: Any, title: str = "", **kwargs) -> Any:
+        """Create a compact panel for small terminals."""
+        if not self.use_rich or not RichPanel:
+            # Fallback to plain text
+            return f"\n{title}:\n{content}"
+
+        return RichPanel(
+            content,
+            title=title,
+            title_align="left",
+            border_style="white",
+            padding=(0, 1),
+            style="black on white",
+            **kwargs
+        )
 
     def display_event(self, event: StreamingEvent):
         """Display a streaming event."""
@@ -38,36 +124,45 @@ class EventDisplay:
 
         # Route to appropriate display method
         if event_type == 'tool_call_start':
-            self._display_tool_call_start(data)
+            self._display_tool_call_start(event)
         elif event_type == 'tool_call_complete':
-            self._display_tool_call_complete(data)
+            self._display_tool_call_complete(event)
         elif event_type == 'tool_call_progress':
-            self._display_tool_call_progress(data)
+            self._display_tool_call_progress(event)
         elif event_type == 'iteration_start':
             self._display_iteration_start(data)
         elif event_type == 'iteration_complete':
             self._display_iteration_complete(data)
         elif event_type == 'error':
-            self._display_error(data)
+            self._display_error(event)
         elif event_type == 'response_chunk':
             self._display_response_chunk(data)
         elif event_type == 'final_response':
             self._display_final_response(data)
+        elif event_type == 'agent_response':
+            self._display_agent_response(data)
+        elif event_type == 'todo_update':
+            self._display_todo_update(data)
         elif event_type == 'system_status':
             self._display_system_status(data)
         else:
-            self._display_generic_event(event_type, data)
+            self._display_generic_event(event_type or "unknown", data)
 
     def _display_dev_info(self, event):
         """Display developer information."""
-        print(f"\n[DEV] Event: {event}", file=self.output_stream)
+        print(f"\n[DEV] Event: {event}\n", file=self.output_stream)
+        
+        if hasattr(event, 'content') and event.content and event.content.parts:
+            for part in event.content.parts:
+                if hasattr(part, 'text') and part.text:
+                    print(f"\n[DEV] {part.text = }\n", file=self.output_stream)
 
-    def _display_tool_call_start(self, data: Dict[str, Any]):
-        """Display tool call start."""
-        tool_name = data.get('tool_name', 'unknown_tool')
-        complexity = data.get('estimated_complexity', 'medium')
-        tool_args = data.get('tool_args', {})
-        execution_type = data.get('execution_type', 'manual')
+    def _display_tool_call_start(self, event):
+        """Display tool call start using computed properties."""
+        tool_name = event.tool_name or 'unknown_tool'
+        complexity = event.streaming_data.get('estimated_complexity', 'medium') if event.streaming_data else 'medium'
+        tool_args = event.tool_args or {}
+        execution_type = event.streaming_data.get('execution_type', 'manual') if event.streaming_data else 'manual'
 
         # Clear any previous status line
         self._clear_line()
@@ -96,13 +191,13 @@ class EventDisplay:
             'execution_type': execution_type
         }
 
-    def _display_tool_call_complete(self, data: Dict[str, Any]):
-        """Display tool call completion."""
-        tool_name = data.get('tool_name', 'unknown_tool')
-        status = data.get('status', 'unknown')
-        execution_time = data.get('execution_time', 0.0)
-        result_summary = data.get('result_summary', '')
-        execution_type = data.get('execution_type', 'manual')
+    def _display_tool_call_complete(self, event):
+        """Display tool call completion using computed properties."""
+        tool_name = event.tool_name or 'unknown_tool'
+        status = event.streaming_data.get('status', 'unknown') if event.streaming_data else 'unknown'
+        execution_time = event.streaming_data.get('execution_time', 0.0) if event.streaming_data else 0.0
+        result_summary = event.streaming_data.get('result_summary', '') if event.streaming_data else ''
+        execution_type = event.streaming_data.get('execution_type', 'manual') if event.streaming_data else 'manual'
 
         # Clear the running status line
         self._clear_line()
@@ -112,7 +207,7 @@ class EventDisplay:
 
         if status == 'error':
             print(f"\n{source_indicator} [TOOL] {tool_name} ❌ Failed in {execution_time:.2f}s", file=self.output_stream)
-            error_details = data.get('error', 'Unknown error')
+            error_details = event.streaming_data.get('error', 'Unknown error') if event.streaming_data else 'Unknown error'
             print(f"   Error: {error_details}", file=self.output_stream)
         else:
             print(f"\n{source_indicator} [TOOL] {tool_name} ✅ Completed in {execution_time:.2f}s", file=self.output_stream)
@@ -125,11 +220,11 @@ class EventDisplay:
         if tool_name in self.last_tool_status:
             del self.last_tool_status[tool_name]
 
-    def _display_tool_call_progress(self, data: Dict[str, Any]):
-        """Display tool call progress."""
-        tool_name = data.get('tool_name', 'unknown_tool')
-        progress = data.get('progress', 0)
-        message = data.get('message', '')
+    def _display_tool_call_progress(self, event):
+        """Display tool call progress using computed properties."""
+        tool_name = event.tool_name or 'unknown_tool'
+        progress = event.streaming_data.get('progress', 0) if event.streaming_data else 0
+        message = event.streaming_data.get('message', '') if event.streaming_data else ''
 
         # Update progress indicator
         if tool_name in self.last_tool_status:
@@ -156,14 +251,16 @@ class EventDisplay:
         status_icon = "❌" if had_error else "✅"
         print(f"\n{status_icon} [ITERATION] Completed iteration {iteration} in {total_time:.2f}s", file=self.output_stream)
 
-    def _display_error(self, data: Dict[str, Any]):
-        """Display error event."""
-        error_message = data.get('error_message', 'Unknown error')
-        error_type = data.get('error_type', 'execution_error')
-        recoverable = data.get('recoverable', False)
-        suggested_action = data.get('suggested_action')
+    def _display_error(self, event):
+        """Display error event using ADK error fields."""
+        error_message = getattr(event, 'error_message', None) or 'Unknown error'
+        error_code = getattr(event, 'error_code', None) or 'UNKNOWN_ERROR'
+        recoverable = event.streaming_data.get('recoverable', False) if event.streaming_data else False
+        suggested_action = event.streaming_data.get('suggested_action') if event.streaming_data else None
 
         print(f"\n❌ [ERROR] {error_message}", file=self.output_stream)
+        if error_code != 'UNKNOWN_ERROR':
+            print(f"   Code: {error_code}", file=self.output_stream)
 
         if suggested_action:
             print(f"💡 Suggested action: {suggested_action}", file=self.output_stream)
@@ -174,15 +271,87 @@ class EventDisplay:
         is_final = data.get('is_final', False)
 
         # For streaming responses, just print the text
-        print(text, end='', flush=True, file=self.output_stream)
+        print(f"\n🤖 [AGENT] {text}\n", end='', flush=True, file=self.output_stream)
 
         if is_final:
             print(file=self.output_stream)  # Add newline at end
 
     def _display_final_response(self, data: Dict[str, Any]):
-        """Display final response."""
+        """Display final response in black background block."""
         text = data.get('text', '')
-        print(f"\n{text}", file=self.output_stream)
+        self._display_content_block(text, "Agent Response")
+
+    def _display_agent_response(self, data: Dict[str, Any]):
+        """Display agent response in black background block."""
+        text = data.get('text', '')
+        title = data.get('title', 'Agent Response')
+        self._display_content_block(text, title)
+
+    def _display_todo_update(self, data: Dict[str, Any]):
+        """Display todo list update in black background block."""
+        todos = data.get('todos', [])
+
+        if not RichTable or not self.use_rich:
+            # Fallback to plain text
+            print(f"\nTodo List Update:", file=self.output_stream)
+            for todo in todos:
+                status_icon = {
+                    "completed": "✅",
+                    "in_progress": "🔄",
+                    "pending": "⏳"
+                }.get(todo.get("status"), "❓")
+                content = todo.get("content", "")
+                status = todo.get("status", "")
+                duration = todo.get("duration", "")
+                priority = todo.get("priority", "")
+                print(f"  {status_icon} {content} ({status}{f' - {duration}' if duration else ''}{f' - {priority}' if priority else ''})", file=self.output_stream)
+            print(file=self.output_stream)
+            return
+
+        # Create a table for the todo items
+        table = RichTable(show_header=False, show_edge=False, pad_edge=False)
+        table.add_column("", style="white", no_wrap=True)
+        table.add_column("", style="white")
+
+        for todo in todos:
+            status_icon = {
+                "completed": "✅",
+                "in_progress": "🔄",
+                "pending": "⏳"
+            }.get(todo.get("status"), "❓")
+
+            status_text = todo.get("status", "")
+            if "duration" in todo:
+                status_text += f" ({todo['duration']})"
+            if "priority" in todo:
+                status_text += f" - {todo['priority']}"
+
+            table.add_row(f"{status_icon} {todo.get('content', '')}", status_text)
+
+        # Use responsive panel
+        if self._should_use_compact_layout():
+            panel = self._create_compact_panel(table, "Todo List Update")
+        else:
+            panel = self._create_responsive_panel(table, "Todo List Update")
+
+        if self.console:
+            self.console.print(panel)
+        else:
+            print(panel, file=self.output_stream)
+        print(file=self.output_stream)  # Add spacing
+
+    def _display_content_block(self, content: str, title: str = ""):
+        """Display content in a black background block."""
+        if self._should_use_compact_layout():
+            panel = self._create_compact_panel(content, title)
+        else:
+            panel = self._create_responsive_panel(content, title)
+
+        if self.console:
+            self.console.print(panel)
+        else:
+            print(panel, file=self.output_stream)
+        print(file=self.output_stream)  # Add spacing
 
     def _display_system_status(self, data: Dict[str, Any]):
         """Display system status."""

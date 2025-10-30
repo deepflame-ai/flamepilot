@@ -11,6 +11,9 @@ An agentic system for combustion CFD simulations using DeepFlame and OpenFOAM, f
 - **Google ADK Integration**: Full integration with Google Agent Development Kit for advanced agent capabilities
 - **Event-based Streaming System**: Real-time streaming responses with Google ADK Event inheritance for enhanced content handling
 - **Schema-compliant Tool System**: All tools validated for Google AI schema requirements with proper parameter handling
+- **Skills Foundation**: Claude Skills-inspired system for CFD workflow guidance (future capability)
+- **Dynamic Agent Discovery**: AGENT_REGISTRY system for automatic agent registration and loading
+- **Modular Architecture**: Organized into core/, config/, types/ packages for better separation of concerns
 - **Comprehensive Test Suite**: Organized test structure with unit, integration, and end-to-end testing
 - **Secure Tool System**: Sandboxed tools for file operations, search, and task management
 - **Extensible Design**: Easy to add new tools following established patterns
@@ -74,7 +77,7 @@ df-agent
 - `exit` or `quit`: Exit the CLI
 
 ### Agent
-- **openfoam_agent** (default): Main coordination agent for CFD workflows
+- **deepflame_agent** (default): Main coordination agent for CFD workflows
 
 ## Development
 
@@ -97,6 +100,44 @@ pytest
 
 ## Project Structure
 
+```
+src/
+├── agents/                 # Agent definitions and specialized CFD tools
+│   ├── agent.py           # Agent configuration and registry
+│   ├── prompt.py          # Agent instructions and prompts
+│   └── tools/             # Tool implementations for CFD workflows
+├── cli/                   # Command-line interface system
+│   ├── agent_integration.py  # Agent integration and streaming events
+│   ├── cli.py            # Main CLI application
+│   ├── cli_utils.py       # CLI utilities and helpers
+│   ├── command_handlers.py # Command processing and routing
+│   ├── file_manager.py    # File operations and context management
+│   └── session_manager.py # Session persistence and management
+├── core/                  # Core system components
+│   ├── message/           # Message processing and formatting
+│   ├── provider/          # Model provider integrations
+│   ├── session/           # Session handling and types
+│   ├── streaming/         # Real-time streaming functionality
+│   └── tool/              # Tool execution and registry system
+├── config/                # Configuration management
+│   ├── __init__.py
+│   └── loader.py          # Configuration loading utilities
+├── types/                 # Type definitions and interfaces
+│   ├── __init__.py
+│   └── common.py          # Common type definitions
+└── config.py              # Main configuration module
+tests/                     # Comprehensive test suite
+├── unit/                  # Individual component tests
+│   ├── tools/            # Tool-specific unit tests
+│   ├── agents/           # Agent-specific unit tests
+│   ├── core/             # Core component tests
+│   └── config/           # Configuration tests
+├── integration/           # Component interaction tests
+│   ├── streaming/        # Streaming functionality tests
+│   ├── cli/              # CLI integration tests
+│   └── tools/            # Tool integration tests
+├── e2e/                   # End-to-end workflow tests
+└── fixtures/             # Test fixtures and utilities
 ```
 src/
 ├── agents/                 # Agentic system core
@@ -143,6 +184,21 @@ tests/                    # Test suite organized by scope
 
 ## Recent Enhancements
 
+### Agent Registry System
+- **Dynamic Agent Discovery**: AGENT_REGISTRY enables centralized agent management and automatic registration
+- **Circular Import Resolution**: Registry-based loading eliminates CLI/agent integration dependencies
+- **Extensible Architecture**: Foundation for seamless addition of new agents and capabilities
+
+### Skills Foundation Exploration
+- **Claude Skills Integration**: Conceptual foundation for progressive disclosure architecture in CFD workflows
+- **Domain Expertise Packaging**: Framework for modular capabilities specialized for combustion modeling
+- **Future Workflow Specialization**: Architecture designed for on-demand skill loading and context management
+
+### Modular Architecture Restructuring
+- **Package Reorganization**: Code structured into core/, config/, types/ packages for better separation of concerns
+- **Enhanced Maintainability**: Logical component organization with clear responsibilities
+- **Scalable Design**: Foundation for future feature additions and system extensions
+
 ### StreamingEvent System
 - **Google ADK Event Inheritance**: StreamingEvent now inherits from Google ADK Event class for proper content structure
 - **Automatic Field Copying**: `from_event()` method enables seamless Event object conversion
@@ -161,6 +217,6 @@ tests/                    # Test suite organized by scope
 
 ## Project Status
 
-This is a mature, production-ready agentic system with comprehensive testing, full Google ADK integration, and extensive CFD tool support. The system has been thoroughly validated and is actively maintained with regular updates and enhancements.
+This is a mature, actively developed agentic system with comprehensive testing, full Google ADK integration, and extensive CFD tool support. The system features a modular architecture with skills foundation exploration and dynamic agent discovery. Currently focused on CLI simplification while building toward skills-based CFD workflow specialization.
 
 See [AGENTS.md](AGENTS.md) for detailed tool documentation and development guidelines.

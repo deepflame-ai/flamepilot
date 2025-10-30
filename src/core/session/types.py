@@ -20,7 +20,7 @@ class SessionInfo(BaseModel):
 
 class SessionState(BaseModel):
     """Current state of a session."""
-    current_agent: str = "openfoam_agent"
+    current_agent: str = "deepflame_agent"
     todos: List[Dict[str, Any]] = Field(default_factory=list)
     context: Dict[str, Any] = Field(default_factory=dict)
     last_updated: datetime = Field(default_factory=datetime.now)
@@ -47,21 +47,9 @@ class AgentCallResponse(BaseModel):
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
-class ToolExecutionResult(BaseModel):
-    """Result of a tool execution."""
-    tool_name: str
-    call_id: str
-    status: str  # "success", "error", "timeout"
-    execution_time: float
-    result: Optional[Any] = None
-    error: Optional[str] = None
-    metadata: Dict[str, Any] = Field(default_factory=dict)
-
-
 __all__ = [
     "SessionInfo",
     "SessionState",
     "AgentCallRequest",
-    "AgentCallResponse",
-    "ToolExecutionResult"
+    "AgentCallResponse"
 ]

@@ -16,10 +16,22 @@
 - **Agent structure**: Follow existing pattern with model, name, description, instruction, tools
 
 ## Project Structure
-- Unified agentic system with direct access to tools for CFD analysis and file operations
-- Package located in `src/agents/`, CLI in `src/cli/`
-- Tools defined as functions with typed parameters and dict returns
-- Use LiteLlm model "deepseek/deepseek-chat" for the agent
+- **Modular Architecture**: Organized into core/, config/, types/ packages for better separation of concerns
+- **Agent System**: Located in `src/agents/` with unified agent design and specialized CFD tools
+- **CLI Interface**: Dedicated `src/cli/` package with command handling and session management
+- **Core Components**: `src/core/` contains message processing, providers, sessions, streaming, and tools
+- **Configuration**: `src/config/` handles configuration loading and management
+- **Type System**: `src/types/` provides common type definitions and interfaces
+- **Dynamic Discovery**: AGENT_REGISTRY system enables automatic agent registration and loading
+- **Tools**: Functions with typed parameters returning status dictionaries for robust error handling
+- **Model Provider**: Uses LiteLlm with deepseek/deepseek-chat for agent intelligence
+
+## Agent Registry System
+- **Dynamic Agent Discovery**: AGENT_REGISTRY dictionary enables centralized agent management
+- **Automatic Registration**: Agents register themselves on import for seamless discovery
+- **Circular Import Resolution**: Registry system eliminates circular dependencies between CLI and agent modules
+- **Extensible Architecture**: Easy addition of new agents following established patterns
+- **Integration Utilities**: Helper functions in agent_integration.py for registry-based agent loading
 
 ## Key Conventions
 - Keep functions simple unless composable/reusable
@@ -29,6 +41,7 @@
 - Agent instructions in separate prompt.py files
 - Tool functions return status dicts, log execution with print statements
 - **IMPORTANT**: Never use default parameter values in tool function signatures - Google AI schema validation prohibits defaults
+- **CRITICAL**: Never modify config.yaml without explicit user query - configuration changes must be user-initiated
 - **StreamingEvent**: Inherits from Google ADK Event class for better content handling and Event compatibility
   - Enhanced with rich metadata fields: event_category, performance_metrics, error_context, event_chain, tool_metadata
   - Supports event relationships and performance tracking for comprehensive agent execution monitoring
@@ -57,6 +70,13 @@
 - **Critical**: When using Cantera Solution() in inline code, ALWAYS use absolute paths for mechanism files
 - **Only create Python script files** when calculations are complex or require multiple statements
 - **Security validation applies** to both inline code and script files - must import Cantera and perform chemical calculations
+
+### Skills System Integration (Future Capability)
+- **Claude Skills-Inspired Architecture**: Exploring progressive disclosure system for CFD workflow guidance
+- **Domain Expertise Packaging**: Skills will bundle instructions, metadata, and resources for specialized CFD tasks
+- **On-Demand Loading**: Skills load context progressively rather than consuming upfront context window
+- **Workflow Specialization**: Transform general-purpose agents into CFD specialists through modular capabilities
+- **Filesystem-Based Skills**: Skills exist as directories containing instructions, scripts, and reference materials
 
 ## Todo System Usage Patterns
 
@@ -505,7 +525,7 @@ streaming_event = StreamingEvent.from_event(
 
 # Traditional constructor (manual field setting)
 streaming_event = StreamingEvent(
-    author='openfoam_agent',
+    author='deepflame_agent',
     streaming_type='tool_call_start',
     streaming_data={'tool_name': 'read'},
     iteration=2

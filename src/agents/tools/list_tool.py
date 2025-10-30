@@ -3,6 +3,8 @@ import pathlib
 from typing import Dict, Any, Optional, List
 import fnmatch
 
+from src.types.common import is_contained
+
 IGNORE_PATTERNS = [
     "node_modules/",
     "__pycache__/",
@@ -54,7 +56,7 @@ def list(path: str, ignore: List[str]) -> Dict[str, Any]:
 
         # Warn if accessing outside project
         project_root = pathlib.Path.cwd()
-        if not _is_contained(full_path, project_root):
+        if not is_contained(full_path, project_root):
             print(f"\n   Warning: Accessing directory outside project directory: {full_path}")
 
         # Prepare ignore patterns
@@ -84,14 +86,6 @@ def list(path: str, ignore: List[str]) -> Dict[str, Any]:
             'status': 'error',
             'error_message': f'Error listing directory: {str(e)}'
         }
-
-def _is_contained(target: pathlib.Path, container: pathlib.Path) -> bool:
-    """Check if target path is within container path."""
-    try:
-        target.relative_to(container)
-        return True
-    except ValueError:
-        return False
 
 def _get_filtered_items(root: pathlib.Path, ignores: List[str], max_depth: int, current_depth: int = 0) -> List[pathlib.Path]:
     """Recursively get filtered items up to max_depth."""

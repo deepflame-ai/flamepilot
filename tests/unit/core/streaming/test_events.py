@@ -1,41 +1,7 @@
 """Unit tests for streaming events."""
 
 import pytest
-from src.core.streaming.events import EventType, EventMetadata
-
-
-class TestEventMetadata:
-    """Test EventMetadata class."""
-
-    def test_default_values(self):
-        """Test default metadata values."""
-        from datetime import datetime
-        metadata = EventMetadata()
-        assert metadata.session_id is None
-        assert metadata.user_id is None
-        assert metadata.agent_name is None
-        assert metadata.source == "agent"
-        assert metadata.version == "1.0"
-        assert isinstance(metadata.timestamp, datetime)
-
-    def test_custom_values(self):
-        """Test custom metadata values."""
-        from datetime import datetime
-        custom_time = datetime(2024, 1, 1, 12, 0, 0)
-        metadata = EventMetadata(
-            session_id="test_session",
-            user_id="test_user",
-            agent_name="test_agent",
-            source="tool",
-            version="2.0",
-            timestamp=custom_time
-        )
-        assert metadata.session_id == "test_session"
-        assert metadata.user_id == "test_user"
-        assert metadata.agent_name == "test_agent"
-        assert metadata.source == "tool"
-        assert metadata.version == "2.0"
-        assert metadata.timestamp == custom_time
+from src.core.streaming.events import EventType
 
 
 class TestEventTypes:

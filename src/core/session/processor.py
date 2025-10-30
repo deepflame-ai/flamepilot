@@ -195,6 +195,241 @@ def _generate_tool_result_summary(result: Dict[str, Any]) -> str:
     return f"Tool {tool_name} completed"
 
 
+def _check_todo_completion_status(session_id: str) -> Dict[str, Any]:
+    """Comprehensive todo status analysis for iteration control."""
+    try:
+        from agents.tools.todo_state import session_todos
+        todos = session_todos.get(session_id, [])
+
+        if not todos:
+            return {
+                'has_todos': False,
+                'all_complete': True,
+                'pending_count': 0,
+                'completion_percentage': 100.0,
+                'error': None
+            }
+
+        # Categorize todos by status
+        pending = [t for t in todos if t.status in ['pending', 'in_progress']]
+        completed = [t for t in todos if t.status == 'completed']
+        failed = [t for t in todos if t.status == 'failed']
+        cancelled = [t for t in todos if t.status == 'cancelled']
+
+        total_todos = len(todos)
+        completed_count = len(completed)
+        completion_percentage = (completed_count / total_todos) * 100 if total_todos > 0 else 100.0
+
+        # Determine if we need to continue
+        needs_retry = len(pending) > 0 or len(failed) > 0
+
+        # Detailed status for decision making
+        status_details = {
+            'has_todos': True,
+            'all_complete': len(pending) == 0 and len(failed) == 0,
+            'completion_percentage': round(completion_percentage, 1),
+            'pending_count': len(pending),
+            'completed_count': completed_count,
+            'failed_count': len(failed),
+            'cancelled_count': len(cancelled),
+            'needs_retry': needs_retry,
+            'blocking_issues': len(failed) > 0,
+            'todo_breakdown': {
+                'pending': [t.content[:50] + '...' if len(t.content) > 50 else t.content for t in pending],
+                'failed': [t.content[:50] + '...' if len(t.content) > 50 else t.content for t in failed],
+                'completed': [t.content[:50] + '...' if len(t.content) > 50 else t.content for t in completed]
+            }
+        }
+
+        return status_details
+
+    except ImportError:
+        return {
+            'has_todos': False,
+            'all_complete': True,
+            'error': 'todo_system_unavailable',
+            'completion_percentage': 100.0
+        }
+    except Exception as e:
+        return {
+            'has_todos': False,
+            'all_complete': True,
+            'error': f'todo_check_failed: {str(e)}',
+            'completion_percentage': 100.0
+        }
+
+
+def _should_continue_iteration(iteration: int, todo_status: Dict[str, Any],
+                              tool_calls_detected: bool, finish_reason: str) -> Dict[str, Any]:
+    """Determine if we should continue to next iteration with detailed reasoning.
+
+    Called after all events in current iteration are processed.
+    """
+
+    # Handle todo system errors gracefully
+    if todo_status.get('error'):
+        # Fallback to original logic if todo system unavailable
+        should_continue = tool_calls_detected or finish_reason in ["tool-calls", "incomplete", "continue"]
+        reason = f"todo_system_error_fallback: {todo_status['error']}"
+        return {
+            'should_continue': should_continue,
+            'reason': reason,
+            'confidence': 'low',
+            'max_iterations_reached': iteration >= 3
+        }
+
+    has_todos = todo_status.get('has_todos', False)
+    all_complete = todo_status.get('all_complete', True)
+    completion_percentage = todo_status.get('completion_percentage', 100.0)
+    needs_retry = todo_status.get('needs_retry', False)
+    has_blocking_issues = todo_status.get('blocking_issues', False)
+
+    # CRITICAL: After iteration 3, always stop regardless of todo status
+    if iteration >= 3:
+        return {
+            'should_continue': False,
+            'reason': 'max_iterations_reached',
+            'confidence': 'high',
+            'completion_percentage': completion_percentage
+        }
+
+    # Iteration 1: Initial work and planning
+    if iteration == 1:
+        if not has_todos:
+            # No todos created - likely simple query, provide summary
+            return {
+                'should_continue': False,
+                'reason': 'no_todos_created_simple_query',
+                'confidence': 'high',
+                'completion_percentage': 100.0
+            }
+        elif all_complete:
+            # All todos completed in first iteration - excellent!
+            return {
+                'should_continue': False,
+                'reason': 'all_todos_completed_first_iteration',
+                'confidence': 'high',
+                'completion_percentage': completion_percentage
+            }
+        else:
+            # Todos exist but not complete - continue for completion
+            return {
+                'should_continue': True,
+                'reason': 'todos_exist_need_completion',
+                'confidence': 'high',
+                'completion_percentage': completion_percentage
+            }
+
+    # Iteration 2: Error recovery and completion (can continue to iteration 3)
+    else:
+        if not needs_retry:
+            # All todos complete - no need to continue
+            return {
+                'should_continue': False,
+                'reason': 'all_todos_now_complete',
+                'confidence': 'high',
+                'completion_percentage': completion_percentage
+            }
+        elif has_blocking_issues:
+            # Have failed todos - continue for error recovery
+            return {
+                'should_continue': True,
+                'reason': 'blocking_issues_need_recovery',
+                'confidence': 'high',
+                'completion_percentage': completion_percentage
+            }
+        else:
+            # Only pending todos remain - continue for completion
+            return {
+                'should_continue': True,
+                'reason': 'pending_todos_need_completion',
+                'confidence': 'medium',
+                'completion_percentage': completion_percentage
+            }
+
+
+def _generate_comprehensive_summary(session_id: str, iteration_data: List[Dict[str, Any]]) -> str:
+    """Generate detailed summary of all work across iterations for comprehensive user feedback.
+
+    Args:
+        session_id: The session identifier to fetch final todo status
+        iteration_data: List of per-iteration metrics collected during processing
+
+    Returns:
+        Formatted markdown summary of all work performed
+    """
+    try:
+        from agents.tools.todo_state import session_todos
+        final_todos = session_todos.get(session_id, [])
+    except:
+        final_todos = []
+
+    # Collect metrics across all iterations
+    total_iterations = len(iteration_data)
+    total_tool_calls = sum(iter.get('tool_calls_count', 0) for iter in iteration_data)
+    total_response_length = sum(iter.get('response_length', 0) for iter in iteration_data)
+
+    # Analyze todo completion
+    completed_todos = [t for t in final_todos if t.status == 'completed']
+    pending_todos = [t for t in final_todos if t.status in ['pending', 'in_progress']]
+    failed_todos = [t for t in final_todos if t.status == 'failed']
+
+    # Build comprehensive summary
+    summary_parts = []
+
+    # Header with overview
+    summary_parts.append(f"## 📋 Work Summary ({total_iterations} iterations, {total_tool_calls} tool calls)")
+    summary_parts.append("")
+
+    # Completion status
+    if final_todos:
+        completion_rate = len(completed_todos) / len(final_todos) * 100
+        summary_parts.append(f"**Completion Status:** {completion_rate:.1f}% ({len(completed_todos)}/{len(final_todos)} todos)")
+    else:
+        summary_parts.append("**Completion Status:** No todos were created for this query")
+
+    # Detailed breakdown
+    if completed_todos:
+        summary_parts.append("")
+        summary_parts.append("### ✅ Completed Tasks:")
+        for todo in completed_todos:
+            summary_parts.append(f"- {todo.content}")
+
+    if pending_todos:
+        summary_parts.append("")
+        summary_parts.append("### ⏳ Remaining Tasks:")
+        for todo in pending_todos:
+            summary_parts.append(f"- {todo.content}")
+
+    if failed_todos:
+        summary_parts.append("")
+        summary_parts.append("### ❌ Failed Tasks:")
+        for todo in failed_todos:
+            summary_parts.append(f"- {todo.content}")
+
+    # Iteration summary
+    summary_parts.append("")
+    summary_parts.append("### 🔄 Iteration Details:")
+    for iter_data in iteration_data:
+        iteration_num = iter_data.get('iteration', 0)
+        tool_count = iter_data.get('tool_calls_count', 0)
+        response_len = iter_data.get('response_length', 0)
+        had_errors = iter_data.get('had_errors', False)
+
+        status_icon = "❌" if had_errors else "✅"
+        summary_parts.append(f"- **Iteration {iteration_num}:** {status_icon} {tool_count} tools, {response_len} chars")
+
+    # Performance metrics
+    summary_parts.append("")
+    summary_parts.append("### 📊 Performance Metrics:")
+    summary_parts.append(f"- Total iterations: {total_iterations}")
+    summary_parts.append(f"- Total tool calls: {total_tool_calls}")
+    summary_parts.append(f"- Total response length: {total_response_length} characters")
+    summary_parts.append(f"- Average tools per iteration: {total_tool_calls/total_iterations:.1f}" if total_iterations > 0 else "- Average tools per iteration: 0")
+
+    return "\n".join(summary_parts)
+
+
 # Import streaming events from the dedicated module
 from src.core.streaming.events import StreamingEvent, EventType
 
@@ -227,36 +462,40 @@ class SessionProcessor:
         enable_deduplication = streaming_config.get('enable_deduplication', True)
         deduplication_method = streaming_config.get('deduplication_method', 'hash')
 
-        max_iterations = 2
         iteration = 0
         final_response_text = ""
         displayed_chunks = set() if enable_deduplication else None
         response_started = False
 
-        yield StreamingEvent(
-            author=agent_name,
-            streaming_type='iteration_start',
-            streaming_data={'message': f'Starting agent processing for session {self.session_id}'},
-            iteration=0
-        )
+        # Track tool call start times for timing calculations
+        tool_call_start_times = {}  # call_id -> start_timestamp
 
-        while iteration < max_iterations:
+        # Track iteration data for summary generation
+        iteration_data = []  # List of dicts with per-iteration metrics
+
+        while iteration < 3:
             iteration += 1
-
-            yield StreamingEvent(
-                author=agent_name,
-                streaming_type='iteration_start',
-                streaming_data={'iteration': iteration, 'max_iterations': max_iterations},
-                iteration=iteration
-            )
 
             current_response_text = ""
             tool_calls_detected = False
             tool_calls = []
             model_provided_tool_calls = set()
             finish_reason = None
+            iteration_had_errors = False
 
             try:
+                # Yield iteration start event
+                yield StreamingEvent(
+                    author=agent_name,
+                    streaming_type='iteration_start',
+                    streaming_data={
+                        'iteration': iteration,
+                        'max_iterations': 3,  # Hard limit to prevent infinite loops
+                        'agent_name': agent_name
+                    },
+                    iteration=iteration
+                )
+
                 # Stream events from this iteration
                 async for event in self.runner.run_async(
                     user_id=user_id, session_id=self.session_id, new_message=content
@@ -315,6 +554,11 @@ class SessionProcessor:
 
                                 # Yield tool completion event with model-provided result
                                 call_id = getattr(func_response, 'id', f'response_{iteration}')
+
+                                # Calculate execution time using stored start timestamp
+                                start_time = tool_call_start_times.get(call_id, event.timestamp)
+                                execution_time = event.timestamp - start_time
+
                                 yield StreamingEvent.from_event(
                                     event=event,
                                     streaming_type='tool_call_complete',
@@ -322,7 +566,7 @@ class SessionProcessor:
                                         'tool_name': tool_name,
                                         'call_id': call_id,
                                         'status': 'success',
-                                        'execution_time': 0.0,  # Model-provided, no execution time
+                                        'execution_time': execution_time,
                                         'result_summary': _generate_tool_result_summary({'name': tool_name, 'result': response_data}),
                                         'has_detailed_results': True,
                                         'model_provided_result': response_data
@@ -365,85 +609,27 @@ class SessionProcessor:
                                         'call_id': tool_call_info['id'],
                                         'estimated_complexity': _estimate_tool_complexity(tool_call_info['name'], tool_call_info['arguments'])
                                     },
-                                    iteration=iteration,
-                                    event_category='tool_execution',
-                                    tool_metadata={
-                                        'tool_name': tool_call_info['name'],
-                                        'call_id': tool_call_info['id'],
-                                        'args_count': len(tool_call_info['arguments']),
-                                        'estimated_complexity': _estimate_tool_complexity(tool_call_info['name'], tool_call_info['arguments'])
-                                    },
-                                    performance_metrics={
-                                        'call_start_time': tool_call_info['call_timestamp']
-                                    }
+                                    iteration=iteration
                                 )
+
+                                # Track start time for timing calculations
+                                tool_call_start_times[tool_call_info['id']] = event.timestamp
 
                     # Check finish reason
                     if hasattr(event, 'finish_reason'):
                         finish_reason = event.finish_reason
 
-                # Process tool calls that need manual execution
-                if tool_calls_detected:
-                    try:
-                        # Filter out tool calls that already have model-provided results
-                        manual_tool_calls = [call for call in tool_calls if call['id'] not in model_provided_tool_calls]
+                # Check todo completion status for intelligent iteration control
+                todo_status = _check_todo_completion_status(self.session_id)
 
-                        if manual_tool_calls:
-                            tool_start_times = {call['id']: call['call_timestamp'] for call in manual_tool_calls}
-                            tool_results = await self.tool_executor.process_tool_calls(manual_tool_calls)
-
-                            # Yield enhanced tool completion events for manually executed tools
-                            for i, result in enumerate(tool_results):
-                                call_id = result.call_id
-                                start_time = tool_start_times.get(call_id, time.time())
-                                execution_time = time.time() - start_time
-
-                                # Generate result summary
-                                result_summary = _generate_tool_result_summary({'name': result.tool_name, 'result': result.result, 'error': result.error})
-
-                                # Check for automatic todo updates
-                                completed_todo_id = None
-                                tool_name = result.tool_name
-                                if result.result and tool_name and tool_name not in ['todowrite', 'todoread']:
-                                    tool_call_info = next((call for call in manual_tool_calls if call['id'] == call_id), None)
-                                    if tool_call_info:
-                                        completed_todo_id = _analyze_tool_result_for_todo_update(
-                                            tool_name, tool_call_info['arguments'], {'result': result.result}, self.session_id
-                                        )
-
-                                yield StreamingEvent(
-                                    author=agent_name,
-                                    streaming_type='tool_call_complete',
-                                    streaming_data={
-                                        'tool_name': result.tool_name,
-                                        'call_id': call_id,
-                                        'status': result.status,
-                                        'execution_time': execution_time,
-                                        'result_summary': result_summary,
-                                        'has_detailed_results': bool(result.result),
-                                        'error': result.error,
-                                        'execution_type': 'manual',  # Distinguish from model-provided results
-                                        'completed_todo_id': completed_todo_id
-                                    },
-                                    iteration=iteration
-                                )
-
-                    except Exception as e:
-                        yield StreamingEvent(
-                            author=agent_name,
-                            streaming_type='error',
-                            streaming_data={'message': f'Error processing tool calls: {str(e)}'},
-                            iteration=iteration
-                        )
-                        break
-
-
-
-                # Check if we need to continue iterating
-                should_continue = (
-                    tool_calls_detected or
-                    finish_reason in ["tool-calls", "incomplete", "continue"]
+                # Determine if we should continue to next iteration
+                iteration_decision = _should_continue_iteration(
+                    iteration=iteration,
+                    todo_status=todo_status,
+                    tool_calls_detected=tool_calls_detected,
+                    finish_reason=finish_reason or ""
                 )
+                should_continue = iteration_decision['should_continue']
 
                 yield StreamingEvent(
                     author=agent_name,
@@ -452,12 +638,26 @@ class SessionProcessor:
                         'iteration': iteration,
                         'should_continue': should_continue,
                         'finish_reason': finish_reason,
-                        'response_length': len(current_response_text)
+                        'response_length': len(current_response_text),
+                        'todo_status': todo_status,
+                        'iteration_decision': iteration_decision
                     },
                     iteration=iteration
                 )
 
-                if should_continue and iteration < max_iterations:
+                # Collect iteration data for summary generation
+                iteration_metrics = {
+                    'iteration': iteration,
+                    'tool_calls_count': len(tool_calls),
+                    'response_length': len(current_response_text),
+                    'had_errors': iteration_had_errors,
+                    'todo_status': todo_status,
+                    'should_continue': should_continue,
+                    'finish_reason': finish_reason
+                }
+                iteration_data.append(iteration_metrics)
+
+                if should_continue:
                     # Prepare next iteration input
                     if current_response_text:
                         follow_up = f"""Based on your previous response, please continue with the next steps: {current_response_text[:200]}...
@@ -483,16 +683,29 @@ If requirements are met and no todos remain, provide a final summary and conclud
                     break
 
             except Exception as e:
-                yield StreamingEvent(
+                iteration_had_errors = True
+                yield StreamingEvent.create_error_event(
+                    error_message=f'Error during iteration {iteration}: {str(e)}',
+                    error_code='ITERATION_ERROR',
                     author=agent_name,
-                    streaming_type='error',
-                    streaming_data={'message': f'Error during iteration {iteration}: {str(e)}', 'iteration': iteration},
                     iteration=iteration
                 )
                 break
 
-        # Yield final response with completion marker
-        final_text = final_response_text or "The agent completed the analysis but did not provide a final response."
+        # Generate comprehensive summary if todos were involved
+        todos_were_involved = any(
+            iter_data.get('todo_status', {}).get('has_todos', False)
+            for iter_data in iteration_data
+        )
+
+        if todos_were_involved and iteration_data:
+            # Use comprehensive summary for todo-driven work
+            comprehensive_summary = _generate_comprehensive_summary(self.session_id, iteration_data)
+            final_text = comprehensive_summary
+        else:
+            # Use original final response for simple queries
+            final_text = final_response_text or "The agent completed the analysis but did not provide a final response."
+
         yield StreamingEvent(
             author=agent_name,
             streaming_type='final_response',
@@ -502,7 +715,9 @@ If requirements are met and no todos remain, provide a final summary and conclud
                 'is_complete': True,
                 'total_length': len(final_text),
                 'response_started': response_started,
-                'unique_chunks_displayed': len(displayed_chunks) if displayed_chunks is not None else 0
+                'unique_chunks_displayed': len(displayed_chunks) if displayed_chunks is not None else 0,
+                'used_comprehensive_summary': todos_were_involved,
+                'iteration_data': iteration_data
             },
             iteration=iteration
         )

@@ -100,21 +100,22 @@ def test_cli_streaming_config():
 async def test_cli_display_streaming_event():
     """Test that CLI can display streaming events."""
     from src.cli.cli import OpenFOAMCLI
+    from src.core.streaming.events import StreamingEvent
 
     cli = OpenFOAMCLI()
 
-    # Test tool call event with new structure
-    tool_event = {
-        'type': 'tool_call_start',
-        'data': {
+    # Test tool call event with new StreamingEvent structure
+    tool_event = StreamingEvent(
+        author='test_agent',
+        streaming_type='tool_call_start',
+        streaming_data={
             'tool_name': 'test_tool',
             'tool_args': {'arg1': 'value1'},
             'call_id': 'call_123',
             'estimated_complexity': 'medium'
         },
-        'timestamp': 1234567890,
-        'iteration': 1
-    }
+        iteration=1
+    )
 
     await cli.display_streaming_event(tool_event)
 
@@ -123,13 +124,15 @@ async def test_cli_display_streaming_event():
 async def test_cli_display_model_provided_tool_result():
     """Test that CLI can display model-provided tool results."""
     from src.cli.cli import OpenFOAMCLI
+    from src.core.streaming.events import StreamingEvent
 
     cli = OpenFOAMCLI()
 
     # Test model-provided tool result event
-    model_result_event = {
-        'type': 'tool_call_complete',
-        'data': {
+    model_result_event = StreamingEvent(
+        author='test_agent',
+        streaming_type='tool_call_complete',
+        streaming_data={
             'tool_name': 'test_tool',
             'call_id': 'response_123',
             'status': 'success',
@@ -138,8 +141,7 @@ async def test_cli_display_model_provided_tool_result():
             'has_detailed_results': True,
             'execution_type': 'model'
         },
-        'timestamp': 1234567890,
-        'iteration': 1
-    }
+        iteration=1
+    )
 
     await cli.display_streaming_event(model_result_event)

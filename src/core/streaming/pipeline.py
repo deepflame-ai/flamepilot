@@ -29,8 +29,6 @@ class EventFilter:
 
     def __init__(self):
         self.event_types: Set[EventType] = set()
-        self.categories: Set[str] = set()
-        self.min_priority: int = 0
         self.source_filter: Optional[str] = None
         self.custom_filters: List[Callable[[StreamingEvent], bool]] = []
 
@@ -38,13 +36,7 @@ class EventFilter:
         """Add event type filter."""
         self.event_types.update(event_types)
 
-    def add_category_filter(self, categories: List[str]):
-        """Add category filter."""
-        self.categories.update(categories)
 
-    def set_min_priority(self, priority: int):
-        """Set minimum priority filter."""
-        self.min_priority = priority
 
     def set_source_filter(self, source: str):
         """Set source filter."""
@@ -58,14 +50,6 @@ class EventFilter:
         """Check if event matches all filters."""
         # Event type filter
         if self.event_types and event.streaming_type not in self.event_types:
-            return False
-
-        # Category filter
-        if self.categories and event.event_category not in self.categories:
-            return False
-
-        # Priority filter
-        if event.priority < self.min_priority:
             return False
 
         # Source filter

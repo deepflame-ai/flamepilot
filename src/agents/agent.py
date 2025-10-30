@@ -1,5 +1,6 @@
 import os
 import sys
+import logging
 from pathlib import Path
 import yaml
 from google.adk.agents import Agent
@@ -55,6 +56,7 @@ from .tools.openfoam_bash_tool import openfoam_bash
 from .tools.deepflame_bash_tool import deepflame_bash
 from .tools.list_openfoam_utils import list_openfoam_utils
 from .tools.list_deepflame_utils import list_deepflame_utils
+from .tools.skills_tool import skills_tool
 
 # Set names for tools
 todowrite.__name__ = "todowrite"
@@ -70,17 +72,73 @@ openfoam_bash.__name__ = "openfoam_bash"
 deepflame_bash.__name__ = "deepflame_bash"
 list_openfoam_utils.__name__ = "list_openfoam_utils"
 list_deepflame_utils.__name__ = "list_deepflame_utils"
+skills_tool.__name__ = "skills_tool"
 
-# Create root agent
-root_agent = Agent(
-    model=AGENT_MODEL,
-    name="openfoam_agent",
-    description="An agent system focused on combustion CFD using OpenFOAM",
-    instruction=prompt.ROOT_AGENT_INSTR,
-    tools=[todowrite, todoread, read, grep, glob, list, edit, write, bash, openfoam_bash, deepflame_bash, list_openfoam_utils, list_deepflame_utils],
-)
+def log_llm_request(callback_context, llm_request):
+    """Log the complete LLM request before sending to model (dev mode only)."""
+    try:
+        # Log basic request info
+        logging.info("LLM Request intercepted - Type: %s", type(llm_request))
+
+        # Try to access model attribute safely
+        model_info = getattr(llm_request, 'model', 'unknown')
+        logging.info("LLM Request - Model: %s", model_info)
+
+        # Log full request details at debug level
+        if hasattr(llm_request, 'model_dump'):
+            logging.debug("Full Request: %s", llm_request.model_dump())
+        else:
+            logging.debug("Full Request: %s", llm_request)
+
+    except Exception as e:
+        logging.warning("Error logging LLM request: %s", e)
+
+    return None
+
+
+def create_root_agent(dev_mode=False):
+    """Create the root agent with optional dev-mode features."""
+
+    # Discover available skills on agent startup
+    from .tools.skill_registry import discover_skills
+    discover_skills()
+
+    # Define callbacks - only add logging callback in dev mode
+    callbacks = []
+    if dev_mode:
+        # callbacks.append(log_llm_request)
+        pass
+
+    # Get working directory context for prompt injection
+    working_dir = os.environ.get('AGENT_WORKING_DIR', os.getcwd())
+    working_dir_context = f"""
+# Working Directory Context
+You are working in directory: {working_dir}
+- Use this as your base directory for all file operations
+- You can use relative paths from this directory
+- For absolute paths, resolve them relative to: {working_dir}
+"""
+
+    # Inject working directory context into the prompt
+    full_instruction = working_dir_context + prompt.ROOT_AGENT_INSTR
+
+    # Create agent with conditional callbacks
+    agent = Agent(
+        model=AGENT_MODEL,
+        name="deepflame_agent",
+        description="An agent system focused on combustion CFD using OpenFOAM",
+        instruction=full_instruction,
+        tools=[todowrite, todoread, read, grep, glob, list, edit, write, bash, openfoam_bash, deepflame_bash, list_openfoam_utils, list_deepflame_utils, skills_tool],
+        before_model_callback=callbacks,
+    )
+
+    return agent
+
+
+# Create default agent (non-dev mode) for backward compatibility
+root_agent = create_root_agent(dev_mode=False)
 
 # Agent registry for dynamic discovery
 AGENT_REGISTRY = {
-    "openfoam_agent": root_agent
+    "deepflame_agent": root_agent
 }

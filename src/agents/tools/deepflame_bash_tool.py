@@ -5,6 +5,7 @@ import shlex
 from typing import Dict, Any, List
 
 from config import load_config
+from src.types.common import is_contained
 
 MAX_OUTPUT_LENGTH = 30000
 DEFAULT_TIMEOUT = 120000  # 2 minutes
@@ -183,7 +184,7 @@ def _validate_paths(command: str) -> bool:
                 # Try to resolve as path
                 try:
                     path = pathlib.Path(part).resolve()
-                    if path.exists() and not _is_contained(path, project_root):
+                    if path.exists() and not is_contained(path, project_root):
                         return False
                 except Exception:
                     # Not a valid path, skip
@@ -191,14 +192,6 @@ def _validate_paths(command: str) -> bool:
 
         return True
     except Exception:
-        return False
-
-def _is_contained(target: pathlib.Path, container: pathlib.Path) -> bool:
-    """Check if target path is within container path."""
-    try:
-        target.relative_to(container)
-        return True
-    except ValueError:
         return False
 
 def _analyze_deepflame_error(command: str, exit_code: int, output: str) -> Dict[str, str]:

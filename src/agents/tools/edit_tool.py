@@ -5,6 +5,8 @@ import py_compile
 import re
 from typing import Dict, Any, Optional, List, Generator
 
+from src.types.common import is_contained
+
 # Similarity thresholds for block anchor fallback matching
 SINGLE_CANDIDATE_SIMILARITY_THRESHOLD = 0.0
 MULTIPLE_CANDIDATES_SIMILARITY_THRESHOLD = 0.3
@@ -38,7 +40,7 @@ def edit(file_path: str, old_string: str, new_string: str, replace_all: bool) ->
 
         # Check if path is within project
         project_root = pathlib.Path.cwd()
-        if not _is_contained(full_path, project_root):
+        if not is_contained(full_path, project_root):
             print("\n   Warning: Editing file outside project directory: {}".format(full_path))
 
         # Reject empty old_string - use write tool for file creation
@@ -98,14 +100,6 @@ def edit(file_path: str, old_string: str, new_string: str, replace_all: bool) ->
             'status': 'error',
             'error_message': 'Error editing file: {}'.format(str(e))
         }
-
-def _is_contained(target, container):
-    """Check if target path is within container path."""
-    try:
-        target.relative_to(container)
-        return True
-    except ValueError:
-        return False
 
 def _is_binary(content):
     """Check if content is binary."""

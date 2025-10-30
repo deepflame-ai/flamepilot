@@ -18,6 +18,7 @@ dependencies = [
     "litellm",
     "pydantic>=2.0.0",
     "httpx>=0.24.0",
+    "rich>=13.0.0",
     "readline; sys_platform != 'win32'",
 ]
 

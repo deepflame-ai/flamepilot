@@ -136,16 +136,27 @@ def detect_delegation(response: str) -> tuple[bool, Optional[str]]:
     return False, None
 
 
-def get_available_agents() -> Dict[str, str]:
+def get_available_agents(dev_mode: bool = False) -> Dict[str, str]:
     """Get the mapping of available agents from the agent registry."""
-    from agents.agent import AGENT_REGISTRY
-    return {name: agent.description for name, agent in AGENT_REGISTRY.items()}
+    # Create agents dynamically based on dev_mode
+    from agents.agent import create_root_agent
+    root_agent = create_root_agent(dev_mode=dev_mode)
+
+    agents = {
+        "deepflame_agent": root_agent
+    }
+    return {name: agent.description for name, agent in agents.items()}
 
 
-def get_agent_objects() -> Dict[str, Agent]:
+def get_agent_objects(dev_mode: bool = False) -> Dict[str, Agent]:
     """Get the mapping of agent objects from the agent registry."""
-    from agents.agent import AGENT_REGISTRY
-    return AGENT_REGISTRY.copy()
+    # Create agents dynamically based on dev_mode
+    from agents.agent import create_root_agent
+    root_agent = create_root_agent(dev_mode=dev_mode)
+
+    return {
+        "deepflame_agent": root_agent
+    }
 
 
 def get_session_service() -> InMemorySessionService:

@@ -9,7 +9,6 @@ This module provides comprehensive streaming event handling including:
 
 from .events import (
     EventType,
-    EventMetadata,
     StreamingEvent,
     EventValidationResult,
     EventProcessor,
@@ -38,7 +37,6 @@ from .display import (
 __all__ = [
     # Events
     "EventType",
-    "EventMetadata",
     "StreamingEvent",
     "EventValidationResult",
     "EventProcessor",

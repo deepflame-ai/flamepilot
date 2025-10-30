@@ -3,6 +3,7 @@
 This module contains shared type definitions used across the DeepFlame Agent system.
 """
 
+import pathlib
 from typing import Any, Dict, Optional, Union
 from pydantic import BaseModel
 
@@ -13,4 +14,13 @@ class BaseResponse(BaseModel):
     message: Optional[str] = None
     data: Optional[Any] = None
 
-__all__ = ["BaseResponse"]
+
+def is_contained(target: pathlib.Path, container: pathlib.Path) -> bool:
+    """Check if target path is within container path."""
+    try:
+        target.relative_to(container)
+        return True
+    except ValueError:
+        return False
+
+__all__ = ["BaseResponse", "is_contained"]
