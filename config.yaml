@@ -5,16 +5,18 @@ cli:
     enable_deduplication: true
     enable_response_streaming: true
 deepflame:
-  bashrc_path: /home/xk/Software/1_Deepflame/dfv1.3_0102/deepflame-dev/bashrc
+  bashrc_path: /home/xk/deepflame/df_1be82b6/deepflame-dev/bashrc
   bins:
-  - /home/xk/Software/1_Deepflame/dfv1.3_0102/deepflame-dev/platforms/linux64GccDPInt32Opt/bin
+  - /home/xk/deepflame/df_1be82b6/deepflame-dev/platforms/linux64GccDPInt32Opt/bin
+  examples_path: /home/xk/deepflame/df_1be82b6/deepflame-dev/examples
 model:
   name: gpt-5
   provider: azure
 openfoam:
-  bashrc_path: /opt/openfoam7/etc/bashrc
+  bashrc_path: /opt/openfoam10/etc/bashrc
   bins:
-  - /opt/openfoam7/bin
-  - /opt/openfoam7/platforms/linux64GccDPInt32Opt/bin
+  - /opt/openfoam10/bin
+  - /opt/openfoam10/platforms/linux64GccDPInt32Opt/bin
+  tutorials_path: /opt/openfoam10/tutorials
 tools:
   timeout: 120000

@@ -1,7 +1,7 @@
 import pytest
 import os
 import tempfile
-from src.agents.tools.write_tool import write
+from dflagentic.agents.tools.write_tool import write
 
 def test_write_new_file():
     """Test writing to a new file."""
@@ -74,3 +74,28 @@ def test_write_invalid_path():
 
     assert result["status"] == "error"
     assert "Error writing file" in result["error_message"]
+
+def test_write_auto_create_directories():
+    """Test automatic creation of parent directories."""
+    with tempfile.TemporaryDirectory() as temp_dir:
+        # Create a nested path that doesn't exist
+        nested_path = os.path.join(temp_dir, "level1", "level2", "level3", "test.txt")
+        test_content = "Content in auto-created directories"
+
+        # Ensure parent directories don't exist
+        assert not os.path.exists(os.path.dirname(nested_path))
+
+        result = write(nested_path, test_content)
+
+        assert result["status"] == "success"
+        assert "Created" in result["output"]
+        assert result["metadata"]["exists"] is False
+
+        # Verify file was created with correct content
+        assert os.path.exists(nested_path)
+        with open(nested_path, 'r') as f:
+            content = f.read()
+        assert content == test_content
+
+        # Verify parent directories were created
+        assert os.path.exists(os.path.dirname(nested_path))

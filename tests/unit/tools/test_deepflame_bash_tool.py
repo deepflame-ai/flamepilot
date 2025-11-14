@@ -2,13 +2,15 @@ import pytest
 import os
 import tempfile
 import subprocess
+import sys
+sys.path.insert(0, 'src')
 from unittest.mock import patch
-from src.agents.tools.deepflame_bash_tool import deepflame_bash
+from dflagentic.agents.tools.deepflame_bash_tool import deepflame_bash
 
 def test_deepflame_bash_valid_command():
     """Test executing a valid DeepFlame command."""
     with patch.dict(os.environ, {'DEEPFLAME_DIR': '/fake/deepflame'}):
-        with patch('src.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=['/fake/deepflame/bin']):
+        with patch('dflagentic.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=['/fake/deepflame/bin']):
             with patch('os.path.exists', return_value=True):
                 with patch('os.path.isfile', return_value=True):
                     with patch('os.access', return_value=True):
@@ -25,16 +27,21 @@ def test_deepflame_bash_valid_command():
 
 def test_deepflame_bash_invalid_command():
     """Test rejecting a non-DeepFlame command."""
-    with patch('src.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=['/fake/bin']):
-        with patch('os.path.exists', return_value=False):
-            result = deepflame_bash("ls", 120000, "List files")
+    with patch('dflagentic.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=['/fake/bin']):
+        with patch('dflagentic.agents.tools.deepflame_bash_tool.load_config') as mock_config:
+            mock_config.return_value = {
+                'openfoam': {'tutorials_path': '/opt/openfoam10/tutorials'},
+                'deepflame': {'examples_path': '/fake/deepflame/examples'}
+            }
+            with patch('os.path.exists', return_value=False):
+                result = deepflame_bash("ls", 120000, "List files")
 
-            assert result["status"] == "error"
-            assert "not a recognized DeepFlame utility" in result["error_message"]
+                assert result["status"] == "error"
+                assert "not a recognized DeepFlame utility" in result["error_message"]
 
 def test_deepflame_bash_no_deepflame():
     """Test when DeepFlame is not detected."""
-    with patch('src.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=[]):
+    with patch('dflagentic.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=[]):
         result = deepflame_bash("dfReactingFoam", 120000, "")
 
         assert result["status"] == "error"
@@ -44,7 +51,7 @@ def test_deepflame_bash_path_validation():
     """Test path containment validation."""
     external_path = "/tmp"
     with patch.dict(os.environ, {'DEEPFLAME_DIR': '/fake/deepflame'}):
-        with patch('src.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=['/fake/deepflame/bin']):
+        with patch('dflagentic.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=['/fake/deepflame/bin']):
             with patch('os.path.exists', return_value=True):
                 with patch('os.path.isfile', return_value=True):
                     with patch('os.access', return_value=True):
@@ -56,7 +63,7 @@ def test_deepflame_bash_path_validation():
 def test_deepflame_bash_timeout():
     """Test command timeout."""
     with patch.dict(os.environ, {'DEEPFLAME_DIR': '/fake/deepflame'}):
-        with patch('src.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=['/fake/deepflame/bin']):
+        with patch('dflagentic.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=['/fake/deepflame/bin']):
             with patch('os.path.exists', return_value=True):
                 with patch('os.path.isfile', return_value=True):
                     with patch('os.access', return_value=True):
@@ -69,7 +76,7 @@ def test_deepflame_bash_timeout():
 def test_deepflame_bash_error_output():
     """Test capturing stderr along with stdout."""
     with patch.dict(os.environ, {'DEEPFLAME_DIR': '/fake/deepflame'}):
-        with patch('src.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=['/fake/deepflame/bin']):
+        with patch('dflagentic.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=['/fake/deepflame/bin']):
             with patch('os.path.exists', return_value=True):
                 with patch('os.path.isfile', return_value=True):
                     with patch('os.access', return_value=True):
@@ -88,7 +95,7 @@ def test_deepflame_bash_error_output():
 def test_deepflame_bash_output_truncation():
     """Test output truncation."""
     with patch.dict(os.environ, {'DEEPFLAME_DIR': '/fake/deepflame'}):
-        with patch('src.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=['/fake/deepflame/bin']):
+        with patch('dflagentic.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=['/fake/deepflame/bin']):
             with patch('os.path.exists', return_value=True):
                 with patch('os.path.isfile', return_value=True):
                     with patch('os.access', return_value=True):
@@ -107,7 +114,7 @@ def test_deepflame_bash_output_truncation():
 
 def test_get_deepflame_bins():
     """Test DeepFlame bin detection."""
-    from src.agents.tools.deepflame_bash_tool import _get_deepflame_bins
+    from dflagentic.agents.tools.deepflame_bash_tool import _get_deepflame_bins
 
     with patch.dict(os.environ, {'DEEPFLAME_DIR': '/opt/deepflame', 'DEEPFLAME_OPTIONS': 'linux64GccDPInt32Opt'}):
         with patch('os.path.exists', return_value=True):
@@ -117,7 +124,7 @@ def test_get_deepflame_bins():
 
 def test_is_deepflame_command():
     """Test command validation."""
-    from src.agents.tools.deepflame_bash_tool import _is_deepflame_command
+    from dflagentic.agents.tools.deepflame_bash_tool import _is_deepflame_command
 
     with patch('os.path.isfile', return_value=True), patch('os.access', return_value=True):
         assert _is_deepflame_command("dfReactingFoam", ["/fake/bin"])
@@ -125,27 +132,40 @@ def test_is_deepflame_command():
     with patch('os.path.isfile', return_value=False):
         assert not _is_deepflame_command("invalidCmd", ["/fake/bin"])
 
-    # Test cd command is allowed
-    assert _is_deepflame_command("cd /tmp", ["/fake/bin"])
-    assert _is_deepflame_command("cd", ["/fake/bin"])
+    # Test compound commands with cd are allowed
+    with patch('os.path.isfile', return_value=True), patch('os.access', return_value=True):
+        assert _is_deepflame_command("cd /tmp && dfReactingFoam", ["/fake/bin"])
+        assert _is_deepflame_command("cd case && dfLowMachFoam", ["/fake/bin"])
 
-def test_deepflame_bash_cd_command():
-    """Test executing cd command."""
+def test_deepflame_bash_compound_command():
+    """Test executing compound command with cd and utility."""
     with patch.dict(os.environ, {'DEEPFLAME_DIR': '/fake/deepflame'}):
-        with patch('src.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=['/fake/deepflame/bin']):
-            with patch('os.path.exists', return_value=True):
-                with patch('os.path.isfile', return_value=True):
-                    with patch('os.access', return_value=True):
-                        with patch('subprocess.run') as mock_run:
-                            mock_run.return_value.returncode = 0
-                            mock_run.return_value.stdout = ""
-                            mock_run.return_value.stderr = ""
+        with patch('dflagentic.agents.tools.deepflame_bash_tool._get_deepflame_bins', return_value=['/fake/deepflame/bin']):
+            with patch('dflagentic.agents.tools.deepflame_bash_tool.load_config') as mock_config:
+                mock_config.return_value = {
+                    'openfoam': {
+                        'tutorials_path': '/opt/openfoam10/tutorials',
+                        'bashrc_path': '/opt/openfoam10/etc/bashrc'
+                    },
+                    'deepflame': {
+                        'examples_path': '/fake/deepflame/examples',
+                        'bashrc_path': '/fake/deepflame/bashrc'
+                    }
+                }
+                with patch('os.path.exists') as mock_exists:
+                    mock_exists.return_value = True
+                    with patch('os.path.isfile', return_value=True):
+                        with patch('os.access', return_value=True):
+                            with patch('subprocess.run') as mock_run:
+                                mock_run.return_value.returncode = 0
+                                mock_run.return_value.stdout = ""
+                                mock_run.return_value.stderr = ""
 
-                            result = deepflame_bash("cd /tmp", 120000, "Change directory")
+                                result = deepflame_bash("cd /opt/openfoam10/tutorials && dfReactingFoam", 120000, "Change directory and run solver")
 
                             assert result["status"] == "success"
                             # Verify the command was executed with proper sourcing
                             mock_run.assert_called_once()
                             call_args = mock_run.call_args
                             full_command = call_args[0][0]  # First positional argument
-                            assert "cd /tmp" in full_command
+                            assert "cd /opt/openfoam10/tutorials" in full_command

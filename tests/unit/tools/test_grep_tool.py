@@ -1,7 +1,7 @@
 import pytest
 import os
 import tempfile
-from src.agents.tools.grep_tool import grep
+from dflagentic.agents.tools.grep_tool import grep
 
 def test_grep_basic_pattern():
     """Test basic pattern matching."""
@@ -62,7 +62,7 @@ class MyClass:
 
 def test_grep_no_matches():
     """Test when no matches are found."""
-    result = grep("nonexistent_pattern_xyz", ".", "*.py")
+    result = grep("this_pattern_definitely_does_not_exist_anywhere_12345", ".", "*.py", recursive=False)
 
     assert result["status"] == "success"
     assert result["metadata"]["matches"] == 0

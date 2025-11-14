@@ -1,7 +1,9 @@
 import pytest
 import tempfile
 import os
-from src.agents.tools.bash_tool import bash, ALLOWED_COMMANDS
+import sys
+sys.path.insert(0, 'src')
+from dflagentic.agents.tools.bash_tool import bash, ALLOWED_COMMANDS
 
 class TestBashTool:
     """Test cases for the bash tool."""
@@ -131,22 +133,27 @@ class TestBashTool:
     def test_bash_realpath_command(self):
         """Test realpath command functionality."""
         import os
-        rel_path = "src/agents/agent.py"
-        abs_path = os.path.abspath(rel_path)
 
-        # Test with relative path (should work since realpath resolves it)
-        result = bash(f"realpath {rel_path}", 5000, "Get absolute path")
-        assert result["status"] == "success"
-        assert abs_path in result["output"]
+        # Get absolute path before changing working directory
+        old_cwd = os.getcwd()
+        try:
+            abs_path = os.path.abspath("src/dflagentic/agents/agent.py")
 
-        # Test with absolute path
-        result = bash(f"realpath {abs_path}", 5000, "Get absolute path with absolute input")
-        assert result["status"] == "success"
-        assert abs_path in result["output"]
+            # Test with absolute path (required by default)
+            result = bash(f"realpath {abs_path}", 5000, "Get absolute path")
+            assert result["status"] == "success"
+            assert abs_path in result["output"]
+
+            # Test with absolute path again
+            result = bash(f"realpath {abs_path}", 5000, "Get absolute path with absolute input")
+            assert result["status"] == "success"
+            assert abs_path in result["output"]
+        finally:
+            os.chdir(old_cwd)
 
     def test_validate_absolute_paths(self):
         """Test absolute path validation function."""
-        from agents.tools.bash_tool import _validate_absolute_paths
+        from dflagentic.agents.tools.bash_tool import _validate_absolute_paths
 
         # Valid command with absolute path
         result = _validate_absolute_paths("ls /tmp")
@@ -159,7 +166,7 @@ class TestBashTool:
 
     def test_validate_realpath_command(self):
         """Test realpath command validation."""
-        from agents.tools.bash_tool import _validate_realpath_command
+        from dflagentic.agents.tools.bash_tool import _validate_realpath_command
 
         # Valid realpath command
         import os
@@ -179,7 +186,7 @@ class TestBashTool:
 
     def test_validate_cp_command(self):
         """Test cp command validation with working directory restrictions."""
-        from agents.tools.bash_tool import _validate_cp_command
+        from dflagentic.agents.tools.bash_tool import _validate_cp_command
         import tempfile
         import os
 
@@ -223,7 +230,7 @@ class TestBashTool:
 
     def test_validate_mkdir_command(self):
         """Test mkdir command validation with working directory restrictions."""
-        from agents.tools.bash_tool import _validate_mkdir_command
+        from dflagentic.agents.tools.bash_tool import _validate_mkdir_command
         import tempfile
         import os
 
@@ -258,7 +265,37 @@ class TestBashTool:
                 assert "Cannot create directory with reserved name" in result["error"]
 
             finally:
-                if old_env:
-                    os.environ['AGENT_WORKING_DIR'] = old_env
-                else:
-                    os.environ.pop('AGENT_WORKING_DIR', None)
+                 if old_env:
+                     os.environ['AGENT_WORKING_DIR'] = old_env
+                 else:
+                     os.environ.pop('AGENT_WORKING_DIR', None)
+
+    def test_bash_skills_script_execution(self):
+        """Test that bash tool allows execution of scripts from skills/ directory."""
+        # Test with a script that exists in skills directory
+        script_path = "skills/paper_analysis/scripts/convert_pdf_to_md.py"
+
+        # The script should be allowed (validation passes), but will fail execution due to missing arguments
+        result = bash(f"python {script_path}", 10000, "Test skills script execution")
+
+        # Should not be blocked by validation - the script runs but exits with error due to missing args
+        assert result["status"] == "error"  # Script runs but fails due to missing --input_pdf arg
+        assert "the following arguments are required: --input_pdf" in result["output"]
+        assert result["metadata"]["exit"] == 2  # argparse error exit code
+
+    def test_bash_non_skills_script_blocked(self):
+        """Test that bash tool blocks execution of scripts outside skills/ directory."""
+        # Create a temporary script outside skills directory
+        import tempfile
+        import os
+
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
+            f.write('print("Hello from outside skills")')
+            temp_script = f.name
+
+        try:
+            result = bash(f"python {temp_script}", 10000, "Test non-skills script execution")
+            assert result["status"] == "error"
+            assert "must be within project directory" in result["error_message"]
+        finally:
+            os.unlink(temp_script)

@@ -1,7 +1,7 @@
 """Unit tests for session processor functions."""
 
 import pytest
-from src.core.session.processor import _check_todo_completion_status, _should_continue_iteration
+from src.dflagentic.core.session.processor import _check_todo_completion_status
 
 
 class TestTodoStatusChecking:

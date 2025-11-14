@@ -1,0 +1,52 @@
+{
+  "paper_metadata": {
+    "title": "",
+    "authors": "",
+    "journal": "",
+    "year": "",
+    "doi": "",
+    "notes": "",
+    "reference_to_previous_papers": []
+  },
+  "simulation_case": {
+    "burner_configuration": "",
+    "fuel_composition": "",
+    "operating_conditions": "",
+    "notes": "",
+    "reference_to_previous_papers": []
+  },
+  "geometry_mesh": {
+    "domain_dimensions": "",
+    "mesh_type_resolution": "",
+    "boundary_conditions": "",
+    "notes": "",
+    "reference_to_previous_papers": []
+  },
+  "turbulence_modeling": {
+    "rans_les_approach": "",
+    "specific_models": "",
+    "wall_treatment": "",
+    "notes": "",
+    "reference_to_previous_papers": []
+  },
+  "combustion_modeling": {
+    "model_approach": "",
+    "finite_rate_flamelet_edc": "",
+    "notes": "",
+    "reference_to_previous_papers": []
+  },
+  "chemistry_modeling": {
+    "mechanism_details": "",
+    "species_count": "",
+    "reduction_methods": "",
+    "notes": "",
+    "reference_to_previous_papers": []
+  },
+  "solver_settings": {
+    "time_integration": "",
+    "convergence_criteria": "",
+    "numerical_schemes": "",
+    "notes": "",
+    "reference_to_previous_papers": []
+  }
+}

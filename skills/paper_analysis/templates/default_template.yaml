@@ -1,0 +1,315 @@
+# DeepFlame Paper Analysis Template
+template:
+  name: "CFD Combustion Analysis"
+  version: "1.0"
+  description: "Extract combustion simulation details from research papers"
+  schema_version: "1.0"
+  author: "DeepFlame Team"
+  created: "2024-01-15"
+
+extraction_fields:
+  paper_metadata:
+    title:
+      type: "string"
+      required: true
+      description: "Full paper title"
+      prompt: |
+        Extract the complete paper title. Look for the title in the header,
+        abstract, or first page. Include subtitles if present.
+      examples:
+        - "Large Eddy Simulation of Premixed Methane-Air Flames"
+
+    doi:
+      type: "string"
+      required: true
+      description: "Digital Object Identifier"
+      pattern: "^10\\.\\d{4,9}/.*$"
+      prompt: |
+        Find the DOI (Digital Object Identifier) of this paper.
+        It typically starts with "10." and contains numbers and slashes.
+        Check the paper header, abstract, or references section.
+      examples:
+        - "10.1016/j.combustflame.2020.123456"
+
+    authors:
+      type: "string"
+      required: false
+      description: "Paper authors"
+      prompt: |
+        Extract the author names. Include all authors and their affiliations if mentioned.
+        Format as "Last Name, First Name" or as presented in the paper.
+
+    notes:
+      type: "string"
+      required: false
+      description: "Additional metadata notes"
+      prompt: |
+        Provide any additional relevant information about the paper's metadata,
+        such as publication details, conference information, or special notes.
+
+    reference_to_previous_papers:
+      type: "array"
+      required: false
+      description: "Papers this paper builds upon or references"
+      prompt: |
+        Identify papers that this work builds upon or heavily references.
+        Include DOIs or paper titles that are foundational to this research.
+
+  simulation_case:
+    burner_configuration:
+      type: "string"
+      required: false
+      description: "Burner or combustor configuration"
+      prompt: |
+        Describe the burner or combustor configuration used in the simulation.
+        Include geometry details, fuel injection methods, or special features.
+
+    fuel_composition:
+      type: "string"
+      required: false
+      description: "Fuel mixture and composition"
+      prompt: |
+        Extract the fuel composition and mixture details.
+        Include fuel types, equivalence ratios, and any diluents or additives.
+
+    operating_conditions:
+      type: "string"
+      required: false
+      description: "Temperature, pressure, flow rates"
+      prompt: |
+        Extract the operating conditions including temperature, pressure,
+        flow rates, and other relevant parameters.
+
+    notes:
+      type: "string"
+      required: false
+      description: "Additional case setup details"
+      prompt: |
+        Provide additional details about the simulation case setup,
+        boundary conditions, or special considerations.
+
+    reference_to_previous_papers:
+      type: "array"
+      required: false
+      description: "Papers with similar case configurations"
+      prompt: |
+        Identify papers that use similar burner configurations or operating conditions.
+        Include DOIs or titles of comparable experimental or computational studies.
+
+  geometry_mesh:
+    domain_dimensions:
+      type: "string"
+      required: false
+      description: "Computational domain size and shape"
+      prompt: |
+        Describe the computational domain dimensions and geometry.
+        Include domain size, shape, and any special geometric features.
+
+    mesh_type_resolution:
+      type: "string"
+      required: false
+      description: "Mesh type and resolution details"
+      prompt: |
+        Extract mesh type (structured/unstructured) and resolution details.
+        Include cell counts, mesh refinement strategies, and quality metrics.
+
+    boundary_conditions:
+      type: "string"
+      required: false
+      description: "Boundary condition specifications"
+      prompt: |
+        Describe the boundary conditions applied to the computational domain.
+        Include inlet, outlet, wall, and symmetry boundary conditions.
+
+    notes:
+      type: "string"
+      required: false
+      description: "Mesh generation and quality details"
+      prompt: |
+        Provide additional information about mesh generation methods,
+        quality metrics, or special meshing considerations.
+
+    reference_to_previous_papers:
+      type: "array"
+      required: false
+      description: "Papers with similar geometry/mesh approaches"
+      prompt: |
+        Identify papers that use similar computational domains or meshing strategies.
+        Include studies with comparable geometries or mesh resolutions.
+
+  turbulence_modeling:
+    rans_les_approach:
+      type: "enum"
+      required: true
+      options: ["RANS", "LES", "DNS", "DES", "SAS", "URANS"]
+      description: "Turbulence modeling approach"
+      prompt: |
+        Determine the turbulence modeling approach used.
+        - RANS: Reynolds-Averaged Navier-Stokes (most common for engineering)
+        - LES: Large Eddy Simulation (high fidelity, expensive)
+        - DNS: Direct Numerical Simulation (highest fidelity, very expensive)
+        - DES/SAS: Hybrid RANS-LES approaches
+
+        Look for explicit mentions or infer from context like mesh resolution,
+        computational cost discussions, or subgrid modeling.
+
+    specific_models:
+      type: "string"
+      required: true
+      description: "Specific turbulence model names"
+      prompt: |
+        Extract the specific turbulence model(s) used.
+        Common RANS models: k-ε, k-ω, SST, Boussinesq
+        Common LES models: Smagorinsky, WALE, dynamic Smagorinsky
+        Include any constants or modifications mentioned.
+
+    wall_treatment:
+      type: "string"
+      required: false
+      description: "Wall boundary layer treatment"
+      prompt: |
+        Describe the wall boundary layer treatment approach.
+        Include wall functions, near-wall resolution, or low-Reynolds number modeling.
+
+    notes:
+      type: "string"
+      required: false
+      description: "Turbulence modeling rationale and validation"
+      prompt: |
+        Provide additional information about turbulence model selection,
+        validation approaches, or performance characteristics.
+
+    reference_to_previous_papers:
+      type: "array"
+      required: false
+      description: "Papers using similar turbulence approaches"
+      prompt: |
+        Identify papers that use similar turbulence modeling approaches.
+        Include validation studies or comparative analyses of turbulence models.
+
+  combustion_modeling:
+    model_approach:
+      type: "string"
+      required: false
+      description: "Overall combustion modeling strategy"
+      prompt: |
+        Describe the overall combustion modeling approach.
+        Include whether it's finite-rate, flamelet-based, or other methods.
+
+    finite_rate_flamelet_edc:
+      type: "enum"
+      required: false
+      options: ["Finite Rate", "Flamelet", "EDC", "PaSR", "G-Equation", "Level Set"]
+      description: "Specific combustion model types"
+      prompt: |
+        Identify the specific combustion model implementation.
+        - Finite Rate: Detailed chemical kinetics
+        - Flamelet: Flamelet-generated manifolds
+        - EDC: Eddy Dissipation Concept
+        - PaSR: Partially Stirred Reactor
+        - G-Equation: Level set approaches
+
+    notes:
+      type: "string"
+      required: false
+      description: "Combustion model selection rationale"
+      prompt: |
+        Provide additional information about combustion model selection,
+        coupling approaches, or performance considerations.
+
+    reference_to_previous_papers:
+      type: "array"
+      required: false
+      description: "Papers using similar combustion models"
+      prompt: |
+        Identify papers that use similar combustion modeling approaches.
+        Include validation studies or comparative analyses.
+
+  chemistry_modeling:
+    mechanism_details:
+      type: "string"
+      required: false
+      description: "Chemical mechanism name and source"
+      prompt: |
+        Extract the chemical mechanism name and source.
+        Include mechanism size and any modifications.
+
+    species_count:
+      type: "string"
+      required: false
+      description: "Number of species in mechanism"
+      prompt: |
+        Extract the number of species in the chemical mechanism.
+        Look for mentions like "16-species mechanism" or "25 species".
+
+    reduction_methods:
+      type: "string"
+      required: false
+      description: "Mechanism reduction techniques"
+      prompt: |
+        Describe any mechanism reduction or optimization techniques used.
+        Include DRGEP, CSP, or other reduction methods.
+
+    notes:
+      type: "string"
+      required: false
+      description: "Chemistry modeling details and validation"
+      prompt: |
+        Provide additional information about chemistry implementation,
+        computational cost, or validation approaches.
+
+    reference_to_previous_papers:
+      type: "array"
+      required: false
+      description: "Papers using similar chemical mechanisms"
+      prompt: |
+        Identify papers that use similar chemical mechanisms or reduction methods.
+        Include mechanism validation studies.
+
+  solver_settings:
+    time_integration:
+      type: "string"
+      required: false
+      description: "Time integration scheme and timestep"
+      prompt: |
+        Extract the time integration scheme and timestep information.
+        Include explicit/implicit methods and stability considerations.
+
+    convergence_criteria:
+      type: "string"
+      required: false
+      description: "Convergence criteria and tolerances"
+      prompt: |
+        Describe the convergence criteria used for the simulation.
+        Include residual tolerances and iteration limits.
+
+    numerical_schemes:
+      type: "string"
+      required: false
+      description: "Spatial discretization schemes"
+      prompt: |
+        Extract information about spatial discretization schemes.
+        Include convection, diffusion, and gradient schemes.
+
+    notes:
+      type: "string"
+      required: false
+      description: "Solver settings rationale and performance"
+      prompt: |
+        Provide additional information about solver configuration,
+        performance characteristics, or optimization strategies.
+
+    reference_to_previous_papers:
+      type: "array"
+      required: false
+      description: "Papers with similar solver configurations"
+      prompt: |
+        Identify papers that use similar solver settings or numerical methods.
+        Include performance studies or optimization analyses.
+
+validation:
+  required_sections: ["paper_metadata", "turbulence_modeling"]
+  cross_field_rules:
+    - if_field: "turbulence_modeling.rans_les_approach"
+      equals: "LES"
+      then_suggest: "Consider validating subgrid model details"

@@ -19,5 +19,17 @@ openfoam:
   bins:
   - /opt/openfoam7/bin
   - /opt/openfoam7/platforms/linux64GccDPInt32Opt/bin
+openfoam:
+  bashrc_path: /opt/openfoam10/etc/bashrc
+  bins:
+  - /opt/openfoam10/bin
+  - /opt/openfoam10/platforms/linux64GccDPInt32Opt/bin
 tools:
   timeout: 120000
+pdf_processing:
+  default_method: markitdown
+  markitdown:
+    command_template: "python /path/to/markitdown_script.py --input {input_pdf} --output {output_md}"
+  mineru:
+    command_template: "magic-pdf -p {input_pdf} -o {temp_dir} -m auto"
+    china_source: false

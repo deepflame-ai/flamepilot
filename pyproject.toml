@@ -33,4 +33,4 @@ test = [
 where = ["src"]
 
 [project.scripts]
-df-agent = "cli.cli:main"
+df-agent = "dflagentic.cli.cli:main"

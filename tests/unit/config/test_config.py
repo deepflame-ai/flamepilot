@@ -3,13 +3,13 @@ import os
 import tempfile
 import yaml
 from unittest.mock import patch
-from src.config import load_config, DEFAULT_CONFIG
+from src.dflagentic.config import load_config, get_project_root
 
 def test_load_config_default():
-    """Test loading default config when file doesn't exist."""
+    """Test loading config when file doesn't exist."""
     with patch('os.path.exists', return_value=False):
-        config = load_config()
-        assert config == DEFAULT_CONFIG
+        with pytest.raises(FileNotFoundError, match="Configuration file not found"):
+            load_config()
 
 def test_load_config_from_file():
     """Test loading config from YAML file."""
@@ -29,22 +29,35 @@ def test_load_config_from_file():
         temp_file = f.name
 
     try:
-        with patch('src.config.CONFIG_FILE', temp_file):
-            config = load_config()
-            assert config['model']['provider'] == 'openai'
-            assert config['model']['name'] == 'gpt-4'
-            assert '/custom/bin' in config['openfoam']['bins']
-            assert config['openfoam']['bashrc_path'] == '/custom/bashrc'
+        config = load_config(config_file=temp_file)
+        assert config['model']['provider'] == 'openai'
+        assert config['model']['name'] == 'gpt-4'
+        assert '/custom/bin' in config['openfoam']['bins']
+        assert config['openfoam']['bashrc_path'] == '/custom/bashrc'
     finally:
         os.unlink(temp_file)
 
 def test_load_config_env_override():
     """Test environment variable overrides."""
-    with patch.dict(os.environ, {'MODEL_PROVIDER': 'anthropic', 'MODEL_NAME': 'claude'}):
-        with patch('os.path.exists', return_value=False):
-            config = load_config()
+    # Create a minimal config file
+    base_config = {
+        'model': {
+            'provider': 'openai',
+            'name': 'gpt-4'
+        }
+    }
+
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.yaml', delete=False) as f:
+        yaml.dump(base_config, f)
+        temp_file = f.name
+
+    try:
+        with patch.dict(os.environ, {'MODEL_PROVIDER': 'anthropic', 'MODEL_NAME': 'claude'}):
+            config = load_config(config_file=temp_file)
             assert config['model']['provider'] == 'anthropic'
             assert config['model']['name'] == 'claude'
+    finally:
+        os.unlink(temp_file)
 
 def test_load_config_invalid_yaml():
     """Test handling of invalid YAML."""
@@ -53,10 +66,8 @@ def test_load_config_invalid_yaml():
         temp_file = f.name
 
     try:
-        with patch('src.config.CONFIG_FILE', temp_file):
-            config = load_config()
-            # Should fall back to defaults
-            assert config == DEFAULT_CONFIG
+        with pytest.raises(ValueError, match="Error parsing config.yaml"):
+            load_config(config_file=temp_file)
     finally:
         os.unlink(temp_file)
 
@@ -69,18 +80,20 @@ def test_load_config_missing_required():
         temp_file = f.name
 
     try:
-        with patch('src.config.CONFIG_FILE', temp_file):
-            with pytest.raises(ValueError, match="model.provider is required"):
-                load_config()
+        with pytest.raises(ValueError, match="model.provider is required"):
+            load_config(config_file=temp_file)
     finally:
         os.unlink(temp_file)
 
 def test_load_config_merge():
-    """Test merging file config with defaults."""
+    """Test loading partial config."""
     partial_config = {
         'model': {
             'provider': 'test_provider',
             'name': 'test_name'
+        },
+        'openfoam': {
+            'bins': ['/test/bin']
         }
     }
 
@@ -89,10 +102,36 @@ def test_load_config_merge():
         temp_file = f.name
 
     try:
-        with patch('src.config.CONFIG_FILE', temp_file):
-            config = load_config()
-            assert config['model']['provider'] == 'test_provider'
-            assert config['model']['name'] == 'test_name'
-            assert 'bins' in config['openfoam']
+        config = load_config(config_file=temp_file)
+        assert config['model']['provider'] == 'test_provider'
+        assert config['model']['name'] == 'test_name'
+        assert 'bins' in config['openfoam']
     finally:
         os.unlink(temp_file)
+
+
+def test_get_project_root():
+    """Test project root detection."""
+    import pathlib
+    import tempfile
+
+    # Test from current directory (should find pyproject.toml)
+    root = get_project_root()
+    assert pathlib.Path(root).exists()
+    assert (pathlib.Path(root) / 'pyproject.toml').exists()
+
+    # Test from subdirectory
+    with tempfile.TemporaryDirectory() as temp_dir:
+        subdir = pathlib.Path(temp_dir) / 'subdir'
+        subdir.mkdir()
+
+        # Change to subdirectory and test
+        original_cwd = pathlib.Path.cwd()
+        try:
+            os.chdir(str(subdir))
+            # Should still find the project root
+            root_from_subdir = get_project_root()
+            assert pathlib.Path(root_from_subdir).exists()
+            assert (pathlib.Path(root_from_subdir) / 'pyproject.toml').exists()
+        finally:
+            os.chdir(str(original_cwd))
