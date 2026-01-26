@@ -217,3 +217,5 @@ __marimo__/
 
 playground/
 assets/
+!docs/assets/
+!docs/assets/**
