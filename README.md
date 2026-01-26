@@ -1,8 +1,6 @@
 <div align="center">
   <!-- Replace with your logo when available -->
-  <img src="docs/assets/logo.png" alt="FlamePilot logo" width="160" />
-
-  <h1>FlamePilot</h1>
+  <img src="docs/assets/logo.png" alt="FlamePilot logo" width="640" />
 
   <p>Agentic system for combustion CFD simulations with DeepFlame + OpenFOAM, delivered through a focused, tool-aware CLI.</p>
 
